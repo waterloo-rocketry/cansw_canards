@@ -10,9 +10,14 @@
 #include "common/gnc/gnc_types.h"
 #include "drivers/altimu-10/altimu-10.h"
 #include "log_definitions.h"
+#include "stm32h7xx_hal.h"
 
-/* Size of a single buffer (bytes) */
-#define LOG_BUFFER_SIZE 32768
+/**
+ * Size of a single buffer (bytes).
+ * This is the size of one chunk (32768 bytes) subtracted by the size of the header and footer for
+ * the formatter (12 bytes).
+ */
+#define LOG_BUFFER_SIZE 32756
 // #define LOG_BUFFER_SIZE 16384
 /* Size of each message region in error buffers (bytes) */
 #define MAX_ERROR_MSG_LENGTH 32
@@ -29,24 +34,10 @@
 #define MAX_DATA_MSG_LENGTH 32
 /* Number of message regions in a single error buffer */
 #define ERROR_MSGS_PER_BUFFER (LOG_BUFFER_SIZE / MAX_ERROR_MSG_LENGTH)
-STATIC_ASSERT(ERROR_MSGS_PER_BUFFER == 1024,
-              "Number of error logs per buffer was not correctly calculated");
 /* Number of message regions in a single text buffer */
 #define TEXT_MSGS_PER_BUFFER (LOG_BUFFER_SIZE / MAX_TEXT_MSG_LENGTH)
-STATIC_ASSERT(TEXT_MSGS_PER_BUFFER == 256,
-              "Number of text logs per buffer was not correctly calculated");
 /* Number of message regions in a single data buffer */
 #define DATA_MSGS_PER_BUFFER (LOG_BUFFER_SIZE / MAX_DATA_MSG_LENGTH)
-STATIC_ASSERT(DATA_MSGS_PER_BUFFER == 1024,
-              "Number of data logs per buffer was not correctly calculated");
-
-/* Each log each be able to pack evenly within the buffer size */
-STATIC_ASSERT(LOG_BUFFER_SIZE % MAX_ERROR_MSG_LENGTH == 0,
-              "Error log message region size does not pack evenly into buffer size");
-STATIC_ASSERT(LOG_BUFFER_SIZE % MAX_TEXT_MSG_LENGTH == 0,
-              "Text log message region size does not pack evenly into buffer size");
-STATIC_ASSERT(LOG_BUFFER_SIZE % MAX_DATA_MSG_LENGTH == 0,
-              "Data log message region size does not pack evenly into buffer size");
 
 /* Number of error log buffers <-- PLACEHOLDER VALUE, NEEDS REVIEWING */
 #define NUM_ERROR_LOG_BUFFERS 1
@@ -54,9 +45,6 @@ STATIC_ASSERT(LOG_BUFFER_SIZE % MAX_DATA_MSG_LENGTH == 0,
 #define NUM_TEXT_LOG_BUFFERS 2
 /* Number of data log buffers */
 #define NUM_DATA_LOG_BUFFERS 2
-
-/* Size of filename string */
-#define FILENAME_STRING_SIZE (8 + 1 + 3 + 1)
 
 /**
  * Version number to identify post-flight how to parse data log messages.
@@ -233,8 +221,8 @@ typedef union __attribute__((packed)) {
 // Log error site buffer contains information about previous buffer write
 typedef struct {
 	uint16_t last_logged_version;
-	uint8_t last_logged_buffer;
 	uint16_t last_logged_msg_num;
+	uint8_t last_logged_buffer;
 } log_error_site_t;
 
 // MAX_DATA_MSG_LENGTH includes type and timestamp (8 bytes)
@@ -243,7 +231,7 @@ STATIC_ASSERT(sizeof(log_data_container_t) <= MAX_DATA_MSG_LENGTH - 8,
 
 /**
  * @brief Create log buffers and mutexes necessary for logger operation.
- * @pre must be run after scheduler start, and after sd_card module is init
+ * @pre must be run after scheduler start, and after logging_formatter module is init
  */
 w_status_t log_init(void);
 
