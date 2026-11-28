@@ -8,6 +8,7 @@
 #include "application/health_checks/health_checks.h"
 #include "application/sensor_handler/sensor_handler.h"
 #include "common/gnc/gnc_types.h"
+#include "application/logging_formatter/logging_formatter.h"
 #include "drivers/altimu-10/altimu-10.h"
 #include "log_definitions.h"
 #include "stm32h7xx_hal.h"
@@ -17,14 +18,14 @@
  * This is the size of one chunk (32768 bytes) subtracted by the size of the header and footer for
  * the formatter (12 bytes).
  */
-#define LOG_BUFFER_SIZE 32756
+#define LOG_BUFFER_SIZE 32768 - 12
 // #define LOG_BUFFER_SIZE 16384
 /* Size of each message region in error buffers (bytes) */
 #define MAX_ERROR_MSG_LENGTH 32
-/* Max number of optional arguments to LOG_ERROR, each stored in a 4-byte slot */
-#define MAX_LOG_ERROR__ARGS 5
+/* Max number of arguments to LOG_ERROR, each stored in a 4-byte slot */
+#define MAX_LOG_ERROR_ARGS 5
 /* Size of the argument region in each error message (bytes) */
-#define LOG_ERROR_VARIADIC_ARGUMENTS_LENGTH (MAX_LOG_ERROR__ARGS * sizeof(uint32_t))
+#define LOG_ERROR_VARIADIC_ARGUMENTS_LENGTH (MAX_LOG_ERROR_ARGS * sizeof(uint32_t))
 /* Size of each message region in text buffers (bytes) */
 #define MAX_TEXT_MSG_LENGTH 128
 /**
@@ -218,11 +219,15 @@ typedef union __attribute__((packed)) {
 
 } log_data_container_t;
 
-// Log error site buffer contains information about previous buffer write
+/**
+ * Per-call-site record of where a LOG_ERROR call site last wrote its message.
+ * Each LOG_ERROR gets a static instance. log_error() uses it to find the site's
+ * previous record and aggregate repeats into that record's counter instead of writing a new one.
+ */
 typedef struct {
-	uint16_t last_logged_version;
-	uint16_t last_logged_msg_num;
-	uint8_t last_logged_buffer;
+	uint16_t last_logged_version; // version of the buffer at write time
+	uint16_t last_logged_msg_num; // index of the message region (record slot) within that buffer
+	uint8_t last_logged_buffer; // index into the error buffer array that holds the record
 } log_error_site_t;
 
 // MAX_DATA_MSG_LENGTH includes type and timestamp (8 bytes)
@@ -240,7 +245,7 @@ w_status_t log_init(void);
  */
 w_status_t log_error(log_error_site_t *log_error_site, uint32_t timeout, log_file_id_t file_ID,
                      uint16_t line_number, log_error_id_t error_code,
-                     const uint32_t args[MAX_LOG_ERROR__ARGS]);
+                     const uint32_t args[MAX_LOG_ERROR_ARGS]);
 /**
  * @brief Log a message in text form to the text log file.
  *
@@ -276,8 +281,6 @@ void log_task(void *argument);
  */
 health_status_t logger_get_status(void);
 
-/* Start of goofy log error variadic argument macro shenanigans*/
-
 // LOG_ERROR argument packing helpers (internal, used by LOG_ERROR)
 static inline uint32_t log_error_arg_u32(uint32_t v) {
 	return v;
@@ -296,17 +299,18 @@ static inline uint32_t log_error_arg_f32(float f) {
 	    double: log_error_arg_f32,                                                                 \
 	    default: log_error_arg_u32)(x)
 
-// Pad the argument list with zeros so there are always MAX_LOG_ERROR__ARGS slots
+// Pad the argument list with zeros so there are always MAX_LOG_ERROR_ARGS slots
 #define LOG_ERROR_PACK(zero_parameter_case_slot, a, b, c, d, e, ...)                               \
 	{LOG_ERROR_ARG(a), LOG_ERROR_ARG(b), LOG_ERROR_ARG(c), LOG_ERROR_ARG(d), LOG_ERROR_ARG(e)}
 /**
  * @brief Log a message in an encoded form to the error log file.
  * 		  Requires #DEFINE LOG_FILE_ID at the top of the file
- * 		  Accepts up to MAX_LOG_ERROR__ARGS (5) arguments of up to 4 bytes each
- * 		  (ints, uints, chars, bools, floats, doubles are casted to a float).
+ * 		  Accepts up to MAX_LOG_ERROR_ARGS (5) arguments of up to 4 bytes each
+ * 		  (ints, uints, chars, bools are stored as uint32_t; floats, doubles are stored as a
+ * 		  32-bit float).
  *
  * @param timeout Maximum amount of time to block waiting to log, in ms
- * @param error_id Error id which will be converted to a stirng
+ * @param error_id Error id which will be converted to a string
  * @param ... Optional values to print according to format in the error string
  * @return Status indicating success or failure
  */
@@ -314,9 +318,9 @@ static inline uint32_t log_error_arg_f32(float f) {
 	({                                                                                             \
 		static log_error_site_t this_site = {0};                                                   \
 		STATIC_ASSERT(sizeof((double[]){0, ##__VA_ARGS__}) <=                                      \
-		                  (1 + MAX_LOG_ERROR__ARGS) * sizeof(double),                              \
+		                  (1 + MAX_LOG_ERROR_ARGS) * sizeof(double),                              \
 		              "LOG_ERROR takes at most 5 arguments");                                      \
-		const uint32_t log_error_args_[MAX_LOG_ERROR__ARGS] =                                      \
+		const uint32_t log_error_args_[MAX_LOG_ERROR_ARGS] =                                      \
 			LOG_ERROR_PACK(0, ##__VA_ARGS__, 0, 0, 0, 0, 0, 0);                                    \
 		log_error(&this_site, timeout, LOG_FILE_ID, __LINE__, error_id, log_error_args_);          \
 	})

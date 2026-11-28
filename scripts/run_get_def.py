@@ -43,11 +43,11 @@ def validate_enum_fields(path, line_number, enum_name, enum_names_dict, enum_val
             f"defined at line {enum_names_dict[enum_name]}."
         )
 
-    # Duplication enum_value check
-    if (enum_value in enum_values_dict):
+    # Duplication enum_value check (compare numerically so 0x0100 and 0x100 collide)
+    if (int(enum_value, 16) in enum_values_dict):
         raise ValueError(
             f"Duplicate enum value at {path}:{line_number}: {enum_value!r} was already "
-            f"assigned at line {enum_values_dict[enum_value]}."
+            f"assigned at line {enum_values_dict[int(enum_value, 16)]}."
         )
 
     return True
@@ -84,7 +84,7 @@ def parse_definitions(path, identifer, expected_num_fields):
 
         # Adding enums to their respective dictionaries for duplication checking
         enum_names_dict[enum_name] = line_number
-        enum_values_dict[enum_value] = line_number
+        enum_values_dict[int(enum_value, 16)] = line_number
         enum_entries.append((enum_name, enum_value))
 
     return enum_entries
@@ -110,7 +110,7 @@ def write_definitions(definitions_path, events_list, files_list, tasks_list):
         "\tLOG_ERROR_MAX_SIZE = 0xffff",
         "} log_error_id_t;",
         "",
-        'STATIC_ASSERT(sizeof(log_error_id_t) == 2, "log_file_error_t must be 2 bytes");',
+        'STATIC_ASSERT(sizeof(log_error_id_t) == 2, "log_error_id_t must be 2 bytes");',
         "/* END GENERATED ERROR ENUM */",
         "",
         "/* BEGIN GENERATED FILE ENUM */",
@@ -142,7 +142,7 @@ def write_definitions(definitions_path, events_list, files_list, tasks_list):
         "\tLOG_TASK_MAX_SIZE = 0xff",
         "} log_task_id_t;",
         "",
-        'STATIC_ASSERT(sizeof(log_task_id_t) <= 1, "log_task_id_t must be at 1 byte");',
+        'STATIC_ASSERT(sizeof(log_task_id_t) == 1, "log_task_id_t must be 1 byte");',
         "/* END GENERATED TASK ENUM */",
         "",
         "#endif"
@@ -158,15 +158,15 @@ def main():
         logger_path / "log_definitions.h"
     )
 
-    # Parsing log_events.def
+    # Parsing log_errors.def
     events_path = dictionary_path / "log_errors.def"
     events_list = parse_definitions(events_path, "ERROR", expected_num_fields = 4)
 
-    # Parsing log_events.def
+    # Parsing log_files.def
     files_path = dictionary_path / "log_files.def"
     files_list = parse_definitions(files_path, "FILE_ID", expected_num_fields = 3)
 
-    # Parsing log_events.def
+    # Parsing log_tasks.def
     tasks_path = dictionary_path / "log_tasks.def"
     tasks_list = parse_definitions(tasks_path, "TASK_ID", expected_num_fields = 3)
 

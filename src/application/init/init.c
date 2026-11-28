@@ -101,6 +101,7 @@ static w_status_t ak45_motor_calibration(const can_msg_t *msg) {
 }
 
 static void system_init_task(void *arg) {
+	// Tag this task with its log task ID so LOG_ERROR records can identify the calling task
 	vTaskSetTaskNumber(xTaskGetCurrentTaskHandle(), LOG_TASK_INIT);
 
 	// hotfix: allow time for .... stuff ?? ... before init.
@@ -177,7 +178,7 @@ static void system_init_task(void *arg) {
 	task_status &= xTaskCreate(fsm_task, "fsm",
 	                           6144, // TODO: set the correct size
 	                           NULL, fsm_task_priority, &fsm_task_handle);
-	vTaskSetTaskNumber(fsm_task_handle, LOG_TASK_FSM);
+	// fsm_task sets its own log task ID (see fsm_task), since it can run before this line
 
 	task_status &= xTaskCreate(health_check_task, "health", 384, NULL, health_checks_task_priority,
 	                           &health_checks_task_handle);

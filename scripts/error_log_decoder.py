@@ -22,6 +22,9 @@ FILE_PATTERN = re.compile(COMMENTS + r'FILE_ID\(\s*(\w+)\s*,\s*(0[xX][0-9a-fA-F]
 TASK_PATTERN = re.compile(COMMENTS + r'TASK_ID\(\s*(\w+)\s*,\s*(0[xX][0-9a-fA-F]+|\d+)\s*,\s*"(.*)"\s*\)')
 # First group for decimal points, second for length modifiers, third for type
 PLACEHOLDER = re.compile(r'%(?:%|[-+ #0]*\d*(?:\.\d*)?(?:hh|h|ll|l|L)?(?P<plac_type>[diuoxXcfFeEgG]))')
+# Captures a placeholder's flags/width/precision, its C length modifier, and its type, so the
+# modifier can be dropped (Python's % formatting doesn't accept hh, ll, etc.)
+LENGTH_MODIFIER = re.compile(r'%%|(%[-+ #0]*\d*(?:\.\d*)?)(?:hh|h|ll|l|L)([diuoxXcfFeEgG])')
 unsigned_plac = "uxXoc"
 signed_plac = "di"
 float_plac = "fFgGeE"
@@ -117,8 +120,10 @@ def read_err_file(args, error_dict, file_dict, task_dict):
         # lambda is mini function, repeats reading 32 bytes at a time until end of file
         for record in iter(lambda: file.read(ERR_LOG_SIZE), b""):
             # Print to console if partial record encountered
+            # Stop on a partial trailing record so the complete ones already decoded are kept
             if len(record) < ERR_LOG_SIZE:
-                print(f"INFO: partial record ({len(record)} bytes) encountered.")
+                print(f"INFO: partial record ({len(record)} bytes) encountered, skipping it.")
+                break
             # Call function that will take binary line and translate to string message
             line = translate_log(record, error_dict, file_dict, task_dict)
             if line is not None:
@@ -131,8 +136,12 @@ def translate_log(chunk, error_dict, file_dict, task_dict):
     timestamp = int.from_bytes(chunk[0:4], byteorder="little") # int
     error_id = int.from_bytes(chunk[4:6], byteorder="little") # key
 
+    # Skip empty (zero-filled) records before looking anything up
+    if (error_id == 0):
+        return None
+
     error_tuple = error_dict.get(error_id, "unknown") # named tuple
-    if (error_tuple == "unknown" and error_id != 0):
+    if (error_tuple == "unknown"):
             print(f"Unknown error ID: {error_id}", file=sys.stderr)
             return "Unknown error id, no message found"
     num_args = error_tuple.num_args # int
@@ -153,8 +162,6 @@ def translate_log(chunk, error_dict, file_dict, task_dict):
         task_name = "LOG_TASK_ERROR" # TODO: Ask is this the right task name?
     if (file_id == 0):
             return None
-    if (error_id == 0):
-            return None
     
     line_num = int.from_bytes(chunk[8:10], byteorder="little") # int
     counter = int.from_bytes(chunk[10:12], byteorder="little") # int
@@ -164,8 +171,8 @@ def translate_log(chunk, error_dict, file_dict, task_dict):
     # Insert args into message with arg placeholders
     msg_with_args = insert_args(message, binary_args)
 
-    # Timestamp: Error message occured X times, TASK: task, FILE: filepath, LINE: line
-    formatted_msg = f"{timestamp}: {msg_with_args} occured {counter} times, TASK: {task_name}, FILE: {filepath}, LINE: {line_num}."
+    # Timestamp: Error message occurred X times, TASK: task, FILE: filepath, LINE: line
+    formatted_msg = f"{timestamp}: {msg_with_args} occurred {counter} times, TASK: {task_name}, FILE: {filepath}, LINE: {line_num}."
     
 
     return formatted_msg
@@ -188,7 +195,11 @@ def insert_args(message, binary_args):
             decoded_args.append(struct.unpack('<f', binary_args[i])[0])
         i += 1
         
-    msg_with_args = message % tuple(decoded_args)
+    # Strip C length modifiers (e.g. %hhd -> %d, %lu -> %u) so Python can format the message.
+    # Escaped %% sequences are matched first and left untouched.
+    py_message = LENGTH_MODIFIER.sub(
+        lambda m: m.group(0) if m.group(1) is None else m.group(1) + m.group(2), message)
+    msg_with_args = py_message % tuple(decoded_args)
 
     # TODO: Account for escape sequences like \n, \t IF NEEDED
     

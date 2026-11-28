@@ -46,7 +46,7 @@ typedef struct {
 	log_file_id_t log_file_id;
 	uint16_t line_number;
 	uint16_t counter;
-	uint32_t args[MAX_LOG_ERROR__ARGS];
+	uint32_t args[MAX_LOG_ERROR_ARGS];
 } log_error_msg_t;
 
 STATIC_ASSERT(sizeof(log_error_msg_t) == MAX_ERROR_MSG_LENGTH, "Struct size must be 32 bytes");
@@ -330,7 +330,7 @@ w_status_t log_init(void) {
 
 w_status_t log_error(log_error_site_t *log_error_site, uint32_t timeout, log_file_id_t file_id,
                      uint16_t line_number, log_error_id_t error_code,
-                     const uint32_t args[MAX_LOG_ERROR__ARGS]) {
+                     const uint32_t args[MAX_LOG_ERROR_ARGS]) {
 	uint32_t timestamp = 0;
 	(void)timer_get_ms(&timestamp);
 
@@ -370,8 +370,8 @@ w_status_t log_error(log_error_site_t *log_error_site, uint32_t timeout, log_fil
 
 		memcpy(&prev_msg, prev_dest, sizeof(prev_msg));
 
-		// To aggregate, must be same task, within last second, and same arguments
-		if ((task_id == prev_msg.log_task_id) &&
+		// To aggregate, must be same error, same task, within last second, and same arguments
+		if ((error_code == prev_msg.log_error_id) && (task_id == prev_msg.log_task_id) &&
 		    ((timestamp - prev_msg.timestamp) <= MAX_ERROR_LOGGING_DUPLICATION_PERIOD_MS) &&
 		    (memcmp(args, prev_msg.args, sizeof(prev_msg.args)) == 0)) {
 			if (prev_msg.counter < UINT16_MAX) {
@@ -382,7 +382,7 @@ w_status_t log_error(log_error_site_t *log_error_site, uint32_t timeout, log_fil
 			memcpy(prev_dest + offsetof(log_error_msg_t, counter), &prev_msg.counter,
 			       sizeof(prev_msg.counter));
 
-			// Early sucessful return due to aggregatae
+			// Early successful return due to aggregate
 			xSemaphoreGive(log_error_write_mutex);
 			return W_SUCCESS;
 		}
@@ -413,7 +413,7 @@ w_status_t log_error(log_error_site_t *log_error_site, uint32_t timeout, log_fil
 		current_error_buf_num = (current_error_buf_num + 1) % NUM_ERROR_LOG_BUFFERS;
 	}
 
-	// If the buffer is already full, an error has occured
+	// If the buffer is already full, an error has occurred
 	if (error_msg_num >= ERROR_MSGS_PER_BUFFER) {
 		logger_health.invalid_region_moments++;
 		logger_health.region_overflow = true;
@@ -670,9 +670,9 @@ void log_task(void *argument) {
 		    (xSemaphoreTake(log_error_write_mutex, 0) == pdPASS)) {
 			log_buffer_t *error_buffer = &log_error_buffers[current_error_buf_num];
 
-			// Only flush if there is at least one messag and it isn't already full
-			if (!error_buffer->is_full && (error_buffer->next_msg_num > 0)) {
-				// Incremement buffer
+			// Only flush if there is at least one message and it isn't already full
+			if ((!error_buffer->is_full) && (error_buffer->next_msg_num > 0)) {
+				// Increment buffer
 				error_buffer->is_full = true;
 				current_error_buf_versions[current_error_buf_num]++;
 				current_error_buf_num = (current_error_buf_num + 1) % NUM_ERROR_LOG_BUFFERS;
