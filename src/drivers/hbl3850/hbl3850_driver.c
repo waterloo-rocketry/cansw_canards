@@ -92,6 +92,16 @@
 #define HBL3850_CIRCUIT_TIMEOUT_MS 3000U
 #define HBL3850_TEMP_TIMEOUT_MS 3000U
 
+// Motor test procedure (hbl3850_motor_test)
+#define MOTOR_TEST_PERIOD_MS 20U // time between test commands (50 Hz)
+#define MOTOR_TEST_START_DEG 0.0F // start point of the test
+#define MOTOR_TEST_RAMP_DPS 1.0F // speed of the slow ramps
+#define MOTOR_TEST_RAMP_LIMIT_DEG 20.0F // the slow ramps go to -/+ this angle
+#define MOTOR_TEST_HOLD_MS 10000U // each "wait 10 s"
+#define MOTOR_TEST_STEP_MS 500U // time between step commands
+#define MOTOR_TEST_ALT_MAX_DEG 10 // alternating steps go 0, +/-1 ... +/-this
+#define MOTOR_TEST_MS_PER_S 1000.0F
+
 /**
  * @brief Reassembly buffer for a multi-frame Actuator.Status transfer. Only the RX callback uses
  * it.
@@ -192,6 +202,10 @@ static hbl3850_driver_health_t s_driver_health = {0};
 static uint32_t last_tx_errors = 0;
 static uint32_t last_rx_errors = 0;
 static uint32_t last_crc_fails = 0;
+
+// Final phase of the motor test procedure, each held for MOTOR_TEST_STEP_MS
+static const float32_t MOTOR_TEST_STEP_SEQUENCE_DEG[] = {-20.0F, -10.0F, 10.0F,  20.0F, 10.0F,
+                                                         0.0F,   -10.0F, -20.0F, 20.0F};
 
 w_status_t hbl3850_motor_init(hbl3850_motor_id_t motor_id, uint8_t node_id, uint8_t actuator_id) {
 	if (s_driver_health.is_init) {
@@ -1005,6 +1019,238 @@ w_status_t hbl3850_get_health(hbl3850_motor_id_t motor_id, hbl3850_health_t *hea
 	health_stats->temperature_c = half_to_float(raw.temperature_bits) - KELVIN_TO_CELSIUS_OFFSET;
 	health_stats->temp_err_flags = raw.temp_err_flags;
 	health_stats->temp_timestamp_ms = raw.temp_timestamp_ms;
+	return W_SUCCESS;
+}
+
+/**
+ * @brief Log where a test phase ended up: target, measured angle and how long the phase took
+ * @param[in] motor_id   Motor under test
+ * @param[in] phase      Phase name for the log ("Ramp" or "Hold")
+ * @param[in] target_deg Angle the phase commanded
+ * @param[in] start_ms   Time the phase started
+ * @return W_SUCCESS, or W_FAILURE if the time couldn't be read
+ */
+static w_status_t motor_test_log_phase_end(hbl3850_motor_id_t motor_id, const char *phase,
+                                           float32_t target_deg, uint32_t start_ms) {
+	uint32_t now_ms = 0U;
+	if (W_SUCCESS != timer_get_ms(&now_ms)) {
+		log_text(LOG_WAIT_MS, LOG_LVL_WARN, "hbl3850 test", "Failed to get time");
+		return W_FAILURE;
+	}
+	hbl3850_encoder_t encoder = {0};
+	if (W_SUCCESS == hbl3850_get_encoder(motor_id, &encoder)) {
+		log_text(LOG_WAIT_MS, LOG_LVL_INFO, "hbl3850 test",
+		         "%s to %.2f deg done after %lu ms, measured %.2f deg", phase, target_deg,
+		         now_ms - start_ms, encoder.position_deg);
+	} else {
+		log_text(LOG_WAIT_MS, LOG_LVL_WARN, "hbl3850 test",
+		         "%s to %.2f deg done after %lu ms, no encoder reading", phase, target_deg,
+		         now_ms - start_ms);
+	}
+	return W_SUCCESS;
+}
+
+/**
+ * @brief One motor test step: send the command, log a sample and wait one test period. A failed
+ * command or encoder read is logged and the test keeps going.
+ * @param[in] motor_id Motor under test
+ * @param[in] cmd_deg  Angle to command
+ * @return W_SUCCESS, or W_FAILURE if the time couldn't be read
+ */
+static w_status_t motor_test_tick(hbl3850_motor_id_t motor_id, float32_t cmd_deg) {
+	hbl3850_encoder_t encoder = {0};
+	bool encoder_ok = (W_SUCCESS == hbl3850_get_encoder(motor_id, &encoder));
+	bool cmd_ok = (W_SUCCESS == hbl3850_send_position_cmd(motor_id, cmd_deg));
+	uint32_t now_ms = 0U;
+	if (W_SUCCESS != timer_get_ms(&now_ms)) {
+		log_text(LOG_WAIT_MS, LOG_LVL_WARN, "hbl3850 test", "Failed to get time");
+		return W_FAILURE;
+	}
+
+	// One sample per tick, so tracking can be plotted afterwards
+	if (encoder_ok) {
+		log_text(LOG_WAIT_MS, LOG_LVL_INFO, "hbl3850 test",
+		         "t %lu cmd %.2f meas %.2f meas_t %lu cmd_ok %u", now_ms, cmd_deg,
+		         encoder.position_deg, encoder.timestamp_ms, (unsigned int)cmd_ok);
+	} else {
+		log_text(LOG_WAIT_MS, LOG_LVL_INFO, "hbl3850 test", "t %lu cmd %.2f meas none cmd_ok %u",
+		         now_ms, cmd_deg, (unsigned int)cmd_ok);
+	}
+	vTaskDelay(pdMS_TO_TICKS(MOTOR_TEST_PERIOD_MS));
+	return W_SUCCESS;
+}
+
+/**
+ * @brief Move from the measured angle to to_deg at speed_dps, sending a command every test period
+ * @param[in] motor_id  Motor under test
+ * @param[in] to_deg    Target angle
+ * @param[in] speed_dps Ramp speed in degrees per second, must be > 0
+ * @return W_SUCCESS, W_INVALID_PARAM if speed_dps is NaN or not positive, or W_FAILURE if the
+ * start angle or the time couldn't be read
+ */
+static w_status_t motor_test_ramp(hbl3850_motor_id_t motor_id, float32_t to_deg,
+                                  float32_t speed_dps) {
+	if (isnan(speed_dps)) {
+		return W_INVALID_PARAM;
+	}
+	if (speed_dps <= 0.0F) {
+		return W_INVALID_PARAM;
+	}
+
+	// Start from where the motor actually is
+	hbl3850_encoder_t encoder = {0};
+	if (W_SUCCESS != hbl3850_get_encoder(motor_id, &encoder)) {
+		log_text(LOG_WAIT_MS, LOG_LVL_WARN, "hbl3850 test", "No encoder reading, can't start ramp");
+		return W_FAILURE;
+	}
+	float32_t from_deg = encoder.position_deg;
+
+	uint32_t start_ms = 0U;
+	if (W_SUCCESS != timer_get_ms(&start_ms)) {
+		return W_FAILURE;
+	}
+	uint32_t now_ms = start_ms;
+	uint32_t duration_ms = (uint32_t)((fabsf(to_deg - from_deg) / speed_dps) * MOTOR_TEST_MS_PER_S);
+	log_text(LOG_WAIT_MS, LOG_LVL_INFO, "hbl3850 test",
+	         "Ramp %.2f -> %.2f deg at %.2f dps (%lu ms)", from_deg, to_deg, speed_dps,
+	         duration_ms);
+
+	// The command follows a straight line from from_deg to to_deg over duration_ms, which sets the
+	// speed. The last pass is clamped, so it sends exactly to_deg.
+	bool done = false;
+	while (!done) {
+		uint32_t elapsed_ms = now_ms - start_ms;
+		if (elapsed_ms >= duration_ms) {
+			elapsed_ms = duration_ms;
+			done = true;
+		}
+		// Already at the target: send it directly instead of dividing by zero
+		float32_t cmd_deg = to_deg;
+		if (duration_ms > 0U) {
+			cmd_deg =
+				from_deg + (((to_deg - from_deg) * (float32_t)elapsed_ms) / (float32_t)duration_ms);
+		}
+		if (W_SUCCESS != motor_test_tick(motor_id, cmd_deg)) {
+			return W_FAILURE;
+		}
+		if (W_SUCCESS != timer_get_ms(&now_ms)) {
+			return W_FAILURE;
+		}
+	}
+	return motor_test_log_phase_end(motor_id, "Ramp", to_deg, start_ms);
+}
+
+/**
+ * @brief Command a fixed angle for duration_ms. The first command is a jump at full speed, and
+ * resending it every test period keeps the servo's command-lost failsafe from releasing it.
+ * @param[in] motor_id    Motor under test
+ * @param[in] angle_deg   Angle to hold
+ * @param[in] duration_ms How long to hold it
+ * @return W_SUCCESS, or W_FAILURE if the time couldn't be read
+ */
+static w_status_t motor_test_hold(hbl3850_motor_id_t motor_id, float32_t angle_deg,
+                                  uint32_t duration_ms) {
+	uint32_t start_ms = 0U;
+	if (W_SUCCESS != timer_get_ms(&start_ms)) {
+		return W_FAILURE;
+	}
+	uint32_t now_ms = start_ms;
+
+	while ((now_ms - start_ms) < duration_ms) {
+		if (W_SUCCESS != motor_test_tick(motor_id, angle_deg)) {
+			return W_FAILURE;
+		}
+		if (W_SUCCESS != timer_get_ms(&now_ms)) {
+			return W_FAILURE;
+		}
+	}
+	return motor_test_log_phase_end(motor_id, "Hold", angle_deg, start_ms);
+}
+
+w_status_t hbl3850_motor_test(hbl3850_motor_id_t motor_id) {
+	if (motor_id >= HBL3850_MOTOR_COUNT) {
+		++s_driver_health.invalid_args;
+		return W_INVALID_PARAM;
+	}
+	if (!s_motors[motor_id].configured) {
+		++s_driver_health.invalid_args;
+		return W_INVALID_PARAM;
+	}
+	if (!s_driver_health.is_init) {
+		return W_FAILURE;
+	}
+
+	uint32_t tx_errors_at_start = s_driver_health.tx_errors;
+	log_text(LOG_WAIT_MS, LOG_LVL_INFO, "hbl3850 test", "Motor test start, motor %u",
+	         (unsigned int)motor_id);
+
+	// 1. Set the start point as 0
+	w_status_t status = motor_test_ramp(motor_id, MOTOR_TEST_START_DEG, MOTOR_TEST_RAMP_DPS);
+	if (W_SUCCESS != status) {
+		return status;
+	}
+
+	// 2. At 1 deg/s from 0 to -20, then back to +20
+	status = motor_test_ramp(motor_id, -MOTOR_TEST_RAMP_LIMIT_DEG, MOTOR_TEST_RAMP_DPS);
+	if (W_SUCCESS != status) {
+		return status;
+	}
+	status = motor_test_ramp(motor_id, MOTOR_TEST_RAMP_LIMIT_DEG, MOTOR_TEST_RAMP_DPS);
+	if (W_SUCCESS != status) {
+		return status;
+	}
+
+	// 3. Wait 10 s at +20
+	status = motor_test_hold(motor_id, MOTOR_TEST_RAMP_LIMIT_DEG, MOTOR_TEST_HOLD_MS);
+	if (W_SUCCESS != status) {
+		return status;
+	}
+
+	// 4. Command back to 0 (no speed limit from here on) and wait 10 s
+	status = motor_test_hold(motor_id, MOTOR_TEST_START_DEG, MOTOR_TEST_HOLD_MS);
+	if (W_SUCCESS != status) {
+		return status;
+	}
+
+	// 5. 0 -> 1 -> -1 -> 2 -> -2 -> ... -> 10 -> -10, 0.5 s each
+	status = motor_test_hold(motor_id, MOTOR_TEST_START_DEG, MOTOR_TEST_STEP_MS);
+	if (W_SUCCESS != status) {
+		return status;
+	}
+	for (int32_t deg = 1; deg <= MOTOR_TEST_ALT_MAX_DEG; ++deg) {
+		status = motor_test_hold(motor_id, (float32_t)deg, MOTOR_TEST_STEP_MS);
+		if (W_SUCCESS != status) {
+			return status;
+		}
+		status = motor_test_hold(motor_id, (float32_t)(-deg), MOTOR_TEST_STEP_MS);
+		if (W_SUCCESS != status) {
+			return status;
+		}
+	}
+
+	// 6. Wait 10 s at -10, where step 5 ended
+	status = motor_test_hold(motor_id, -(float32_t)MOTOR_TEST_ALT_MAX_DEG, MOTOR_TEST_HOLD_MS);
+	if (W_SUCCESS != status) {
+		return status;
+	}
+
+	// 7. -20 -> -10 -> 10 -> 20 -> 10 -> 0 -> -10 -> -20 -> 20, 0.5 s each
+	const uint32_t step_sequence_len =
+		sizeof(MOTOR_TEST_STEP_SEQUENCE_DEG) / sizeof(MOTOR_TEST_STEP_SEQUENCE_DEG[0]);
+	for (uint32_t i = 0U; i < step_sequence_len; ++i) {
+		status = motor_test_hold(motor_id, MOTOR_TEST_STEP_SEQUENCE_DEG[i], MOTOR_TEST_STEP_MS);
+		if (W_SUCCESS != status) {
+			return status;
+		}
+	}
+
+	// Failed commands don't stop the test, so report them here
+	uint32_t tx_errors = s_driver_health.tx_errors - tx_errors_at_start;
+	log_text(LOG_WAIT_MS, LOG_LVL_INFO, "hbl3850 test", "Motor test done, %lu TX errors",
+	         tx_errors);
+	if (tx_errors > 0U) {
+		return W_FAILURE;
+	}
 	return W_SUCCESS;
 }
 
