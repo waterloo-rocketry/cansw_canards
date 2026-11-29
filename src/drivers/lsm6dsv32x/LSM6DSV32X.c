@@ -33,7 +33,6 @@ typedef struct {
 	uint8_t dev_addr;
 	uint8_t dual_buffer[2][LSM6DSV32X_FIFO_READ_THRESHOLD][7];
 	uint32_t timestamp_ms[2];
-	// this can overflow, so just use it for fingerprinting readings
 	volatile lsm6dsv32x_bus_state bus_status;
 	bool switched_callback;
 	w_status_t latest_status;
@@ -346,7 +345,9 @@ w_status_t lsm6dsv32x_get_gyro_acc_data(vector3d_t *acc_data, vector3d_t *gyro_d
 		raw_gyro->y = (uint16_t)(((uint16_t)latest_gyro_bytes[3] << 8) | latest_gyro_bytes[2]);
 		raw_gyro->z = (uint16_t)(((uint16_t)latest_gyro_bytes[5] << 8) | latest_gyro_bytes[4]);
 
-		// measurements from the same time
+    raw_gyro->timestamp_ms =
+			raw_acc->timestamp_ms; // grab time from accel since they're both the latest
+			                       // measurements from the same time
 
 		// Parse accelerometer raw data (next 6 bytes)
 		raw_acc->x = (uint16_t)(((uint16_t)latest_acc_bytes[1] << 8) | latest_acc_bytes[0]);
@@ -414,7 +415,6 @@ w_status_t lsm6dsv32x_get_full_gyro_acc_data(
 
 			if (GYRO_TAG == tag) {
 				// gyro sample
-
 				raw_gyros[gyro_index].x = x;
 				raw_gyros[gyro_index].y = y;
 				raw_gyros[gyro_index].z = z;
@@ -423,7 +423,6 @@ w_status_t lsm6dsv32x_get_full_gyro_acc_data(
 				gyro_index++;
 			} else if (ACC_TAG == tag) {
 				// accel sample
-
 				raw_accs[accel_index].x = x;
 				raw_accs[accel_index].y = y;
 				raw_accs[accel_index].z = z;

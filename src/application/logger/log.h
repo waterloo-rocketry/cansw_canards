@@ -63,8 +63,8 @@
  */
 #define M(v) ((((v) & 0xffff) << 16) | LOG_DATA_MAGIC)
 
-// the number of lsm6dsv32x_raw_imu_data_t structs we can fit inside a packet.
-// we have 24 bytes of max packet size, and each lsm6dsv32x_raw_imu_data_t struct is 10 bytes
+// the number of accel_burst structs we can fit inside a packet.
+// we have 24 bytes of max packet size, and each log container for this logging type (accel_burst) is 22 bytes
 #define MAX_RATE_IMU_ACCEL_DATA_PER_PACKET 3
 
 /**
@@ -130,7 +130,6 @@ typedef union {
 
 #undef M
 
-// store these as int16_t. While we get them as uint16s, the value is actually signed
 typedef struct __attribute__((packed)) {
 	uint16_t x;
 	uint16_t y;
@@ -227,7 +226,7 @@ typedef union __attribute__((packed)) {
 
 	// LOG_TYPE_MAX_RATE_ACCEL
 	// Note: it is possible that this array is not filled.
-	// In this case the empty entries will all contain 0
+	// In this case the empty entries will all contain INT16_MAX
 	struct __attribute__((packed)) {
 		log_accel_burst_xyz_t vectors[MAX_RATE_IMU_ACCEL_DATA_PER_PACKET];
 		uint32_t timestamp;

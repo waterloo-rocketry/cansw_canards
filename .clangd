@@ -1,6 +1,0 @@
-# IDE-only: enable HBL3850 driver for clangd (gd/hover). Does not affect PlatformIO builds.
-If:
-  PathMatch: src/drivers/hbl3850/.*
-CompileFlags:
-  Add:
-    - -DMOTOR_HBL3850
