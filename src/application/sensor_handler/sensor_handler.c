@@ -94,7 +94,7 @@ typedef struct {
 	sensor_health_state_t mti_mag_stats;
 	sensor_health_state_t mti_baro_stats;
 	sensor_health_state_t motor_encoder_stats;
-  sensor_health_state_t accel_burst_stats;
+	sensor_health_state_t accel_burst_stats;
 
 	ak45_fault_code_t motor_fault_code;
 } sensor_handler_state_t;
@@ -139,11 +139,12 @@ static uint32_t last_max_rate_accel_timestamp_ms = 0;
 // use int16_max even though the value is a uint16_t, since it's parsed to signed in logparse.py
 static const log_data_container_t EMPTY_ACCEL_BURST_PACKET = {
 	.accel_burst = {
-    .vectors = {
-      { .x = INT16_MAX, .y = INT16_MAX, .z = INT16_MAX },
-      { .x = INT16_MAX, .y = INT16_MAX, .z = INT16_MAX },
-      { .x = INT16_MAX, .y = INT16_MAX, .z = INT16_MAX },
-    },
+		.vectors =
+			{
+				{.x = INT16_MAX, .y = INT16_MAX, .z = INT16_MAX},
+				{.x = INT16_MAX, .y = INT16_MAX, .z = INT16_MAX},
+				{.x = INT16_MAX, .y = INT16_MAX, .z = INT16_MAX},
+			},
 		.timestamp = 0,
 	},
 };
@@ -538,46 +539,46 @@ static w_status_t max_rate_accel_log(void) {
 	uint8_t acc_sample_count = 0;
 	uint8_t gyro_sample_count = 0;
 
-  if (W_SUCCESS != lsm6dsv32x_get_full_gyro_acc_data(raw_accs, raw_gyros, &acc_sample_count, &gyro_sample_count)) {
-    sensor_handler_state.accel_burst_stats.failure_count++;
-    return W_FAILURE;
-  }
+	if (W_SUCCESS != lsm6dsv32x_get_full_gyro_acc_data(raw_accs, raw_gyros, &acc_sample_count,
+	                                                   &gyro_sample_count)) {
+		sensor_handler_state.accel_burst_stats.failure_count++;
+		return W_FAILURE;
+	}
 
 	// compare the first timestamp because it's guaranteed to be
 	if (raw_accs[0].timestamp_ms == last_max_rate_accel_timestamp_ms) {
 		// re-reading the same burst, so just ignore it
-    sensor_handler_state.accel_burst_stats.success_count++;
+		sensor_handler_state.accel_burst_stats.success_count++;
 		return W_SUCCESS;
 	}
 
 	last_max_rate_accel_timestamp_ms = raw_accs[0].timestamp_ms;
 
 	for (uint8_t i = 0; i < acc_sample_count; i += MAX_RATE_IMU_ACCEL_DATA_PER_PACKET) {
+		uint8_t remaining = acc_sample_count - i;
+		uint8_t to_edit = 0;
+		if (remaining >= MAX_RATE_IMU_ACCEL_DATA_PER_PACKET) {
+			to_edit = MAX_RATE_IMU_ACCEL_DATA_PER_PACKET;
+		} else {
+			to_edit = remaining;
+		}
 
-    uint8_t remaining = acc_sample_count - i;
-    uint8_t to_edit = 0;
-    if (remaining >= MAX_RATE_IMU_ACCEL_DATA_PER_PACKET){
-      to_edit = MAX_RATE_IMU_ACCEL_DATA_PER_PACKET;
-    } else {
-      to_edit = remaining;
-    }
+		log_data_container_t container = EMPTY_ACCEL_BURST_PACKET;
 
-    log_data_container_t container = EMPTY_ACCEL_BURST_PACKET;
-
-    container.accel_burst.timestamp = last_max_rate_accel_timestamp_ms;
-    for (uint8_t j = 0; j < to_edit; j++){
-      container.accel_burst.vectors[j].x = (int16_t) raw_accs[i+j].x;
-      container.accel_burst.vectors[j].y = (int16_t) raw_accs[i+j].y;
-      container.accel_burst.vectors[j].z = (int16_t) raw_accs[i+j].z;
-    }
+		container.accel_burst.timestamp = last_max_rate_accel_timestamp_ms;
+		for (uint8_t j = 0; j < to_edit; j++) {
+			container.accel_burst.vectors[j].x = (int16_t)raw_accs[i + j].x;
+			container.accel_burst.vectors[j].y = (int16_t)raw_accs[i + j].y;
+			container.accel_burst.vectors[j].z = (int16_t)raw_accs[i + j].z;
+		}
 
 		if (log_data(SENSOR_LOG_TIMEOUT_MS, LOG_TYPE_MAX_RATE_ACCEL, &container) != W_SUCCESS) {
 			sensor_handler_state.log_data_fail_count++;
-      return W_FAILURE;
+			return W_FAILURE;
 		}
 	}
-  sensor_handler_state.accel_burst_stats.success_count++;
-  return W_SUCCESS;
+	sensor_handler_state.accel_burst_stats.success_count++;
+	return W_SUCCESS;
 }
 
 /**
@@ -1131,11 +1132,11 @@ health_status_t sensor_handler_get_status(void) {
 
 	log_text(0, LOG_LVL_INFO, "SensorHandler",
 	         "Board IMU fail: %lu, "
-           "Board IMU accel burst fail: %lu, "
+	         "Board IMU accel burst fail: %lu, "
 	         "Board Mag fail: %lu, "
 	         "Board Baro fail: %lu",
 	         sensor_handler_state.board_imu_stats.failure_count,
-           sensor_handler_state.accel_burst_stats.failure_count,
+	         sensor_handler_state.accel_burst_stats.failure_count,
 	         sensor_handler_state.board_mag_stats.failure_count,
 	         sensor_handler_state.board_baro_stats.failure_count);
 
