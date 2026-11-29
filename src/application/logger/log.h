@@ -18,7 +18,7 @@
  * This is the size of one chunk (32768 bytes) subtracted by the size of the header and footer for
  * the formatter (12 bytes).
  */
-#define LOG_BUFFER_SIZE 32768 - 12
+#define LOG_BUFFER_SIZE (32768 - 12)
 // #define LOG_BUFFER_SIZE 16384
 /* Size of each message region in error buffers (bytes) */
 #define MAX_ERROR_MSG_LENGTH 32

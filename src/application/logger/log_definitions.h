@@ -1,5 +1,5 @@
-#ifndef LOG__DEFINITIONS_H
-#define LOG__DEFINITIONS_H
+#ifndef LOG_DEFINITIONS_H
+#define LOG_DEFINITIONS_H
 
 /* BEGIN GENERATED ERROR ENUM
     A standard error value is split in two parts:
@@ -69,3 +69,4 @@ typedef enum __attribute__((packed)) {
 } log_task_id_t;
 
 STATIC_ASSERT(sizeof(log_task_id_t) <= 1, "log_task_id_t must be at 1 byte");
+#endif
