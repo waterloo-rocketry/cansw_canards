@@ -281,6 +281,11 @@ void log_task(void *argument);
  */
 health_status_t logger_get_status(void);
 
+// If a file uses LOG_ERROR without defining LOG_FILE_ID, the compiler error names this identifier.
+#ifndef LOG_FILE_ID
+#define LOG_FILE_ID LOG_FILE_ID_not_defined__add_define_LOG_FILE_ID_at_top_of_this_c_file
+#endif
+
 // LOG_ERROR argument packing helpers (internal, used by LOG_ERROR)
 static inline uint32_t log_error_arg_u32(uint32_t v) {
 	return v;
