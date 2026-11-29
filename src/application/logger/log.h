@@ -64,7 +64,8 @@
 #define M(v) ((((v) & 0xffff) << 16) | LOG_DATA_MAGIC)
 
 // the number of accel_burst structs we can fit inside a packet.
-// we have 24 bytes of max packet size, and each log container for this logging type (accel_burst) is 22 bytes
+// we have 24 bytes of max packet size, and each log container for this logging type (accel_burst)
+// is 22 bytes
 #define MAX_RATE_IMU_ACCEL_DATA_PER_PACKET 3
 
 /**
