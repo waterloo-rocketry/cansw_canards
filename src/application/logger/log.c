@@ -8,9 +8,8 @@
 #include "FreeRTOS.h"
 #include "application/fsm/fsm.h"
 #include "application/logger/log.h"
-// TOOD: add when PR 705 goes through #include "application/logging_formatter/logging_formatter.h"
+#include "application/logging_formatter/logging_formatter.h"
 #include "drivers/gpio/gpio.h"
-#include "drivers/sd_card/sd_card.h"
 #include "drivers/timer/timer.h"
 #include "queue.h"
 #include "rocketlib.h"
@@ -25,23 +24,14 @@
 
 static const uint32_t MAX_TXT_LOGGING_PERIOD_MS = 120000; // 2 min
 static const uint32_t MAX_ERROR_LOGGING_PERIOD_MS = 60000; // 1 min
+static const uint32_t MAX_ERROR_LOGGING_DUPLICATION_PERIOD_MS = 1000; // 1 sec
 
-/* Filename for the master log index file that stores the run count */
-static const char *LOG_RUN_COUNT_FILENAME = "LOGRUN.BIN";
-
-static char error_log_filename[FILENAME_STRING_SIZE] = "XXXXXXXX.ERR";
-static char text_log_filename[FILENAME_STRING_SIZE] = "XXXXXXXX.TXT";
-static char data_log_filename[FILENAME_STRING_SIZE] = "XXXXXXXX.BIN";
-
-// TODO: temporary until PR 705 goes through
-typedef enum {
-	LOGGING_FORMATTING_DATA = 0x00,
-	LOGGING_FORMATTING_ERROR = 0x01,
-	LOGGING_FORMATTING_TEXT = 0x02
-} logging_formatter_data_type_t;
+static formatter_file_ctx_t text_ctx = {0};
+static formatter_file_ctx_t data_ctx = {0};
+static formatter_file_ctx_t error_ctx = {0};
 
 typedef struct {
-	char data[LOG_BUFFER_SIZE];
+	uint8_t data[LOG_BUFFER_SIZE];
 	uint32_t next_msg_num;
 	SemaphoreHandle_t next_msg_num_mutex;
 	SemaphoreHandle_t msgs_done_semaphore;
@@ -56,10 +46,10 @@ typedef struct {
 	log_file_id_t log_file_id;
 	uint16_t line_number;
 	uint16_t counter;
-	uint32_t args[LOG_ERROR_MAX_ARGS];
+	uint32_t args[MAX_LOG_ERROR_ARGS];
 } log_error_msg_t;
 
-_Static_assert(sizeof(log_error_msg_t) == MAX_ERROR_MSG_LENGTH, "Struct size must be 32 bytes");
+STATIC_ASSERT(sizeof(log_error_msg_t) == MAX_ERROR_MSG_LENGTH, "Struct size must be 32 bytes");
 
 /**
  * A collection of status variables describing the current health of the logger module.
@@ -80,7 +70,6 @@ typedef struct {
 		buffer_flush_fails; // number of times a log buffer flush failed after retrying max times
 	uint32_t unsafe_buffer_flushes; // xSemaphoreTake failed when attempting to flush a log buffer
 	uint32_t null_param_count; // number of times a NULL parameter was passed
-	uint32_t file_open_errs; // sd_card_file_open() failed
 	bool buffer_is_full; // flag for full buffer since last health check
 	bool timeout_occurred; // flag for timeout since last health check
 	bool os_error_occurred; // flag for queue send fail
@@ -146,7 +135,7 @@ static w_status_t log_data_write_to_region(log_buffer_t *const buffer, const uin
 	}
 
 	// Get pointer to message region to write to
-	char *const msg_dest = buffer->data + (msg_num * MAX_DATA_MSG_LENGTH);
+	uint8_t *const msg_dest = buffer->data + (msg_num * MAX_DATA_MSG_LENGTH);
 
 	uint32_t chars_written = 0;
 	bool trunc = false;
@@ -250,20 +239,15 @@ w_status_t log_init(void) {
 	// returns before that. Record them in logger_health instead; logger_get_status() reports
 	// them over CAN, which is the only channel that still works when the logger is down.
 
-	error_buffers_queue = xQueueCreate(NUM_ERROR_LOG_BUFFERS, sizeof(log_buffer_t *));
 	data_buffers_queue = xQueueCreate(NUM_DATA_LOG_BUFFERS, sizeof(log_buffer_t *));
 	text_buffers_queue = xQueueCreate(NUM_TEXT_LOG_BUFFERS, sizeof(log_buffer_t *));
-	if ((NULL == error_buffers_queue) || (NULL == data_buffers_queue) ||
-	    (NULL == text_buffers_queue)) {
+	error_buffers_queue = xQueueCreate(NUM_ERROR_LOG_BUFFERS, sizeof(log_buffer_t *));
+	if ((NULL == data_buffers_queue) || (NULL == text_buffers_queue) ||
+	    (NULL == error_buffers_queue)) {
 		logger_health.init_os_failed = true;
 		return W_FAILURE;
 	}
 
-	log_error_write_mutex = xSemaphoreCreateMutex();
-	if (NULL == log_error_write_mutex) {
-		logger_health.init_os_failed = true;
-		return W_FAILURE;
-	}
 	log_text_write_mutex = xSemaphoreCreateMutex();
 	if (NULL == log_text_write_mutex) {
 		logger_health.init_os_failed = true;
@@ -274,22 +258,10 @@ w_status_t log_init(void) {
 		logger_health.init_os_failed = true;
 		return W_FAILURE;
 	}
-
-	// Initialize error buffers
-	for (int i = 0; i < NUM_ERROR_LOG_BUFFERS; i++) {
-		log_buffer_t *buffer = &log_error_buffers[i];
-		buffer->type = LOGGING_FORMATTING_ERROR;
-		buffer->next_msg_num_mutex = xSemaphoreCreateMutex();
-		if (NULL == buffer->next_msg_num_mutex) {
-			logger_health.init_os_failed = true;
-			return W_FAILURE;
-		}
-		buffer->msgs_done_semaphore = xSemaphoreCreateCounting(ERROR_MSGS_PER_BUFFER, 0);
-		if (NULL == buffer->msgs_done_semaphore) {
-			logger_health.init_os_failed = true;
-			return W_FAILURE;
-		}
-		log_reset_buffer(buffer);
+	log_error_write_mutex = xSemaphoreCreateMutex();
+	if (NULL == log_error_write_mutex) {
+		logger_health.init_os_failed = true;
+		return W_FAILURE;
 	}
 
 	// Initialize text buffers
@@ -326,41 +298,27 @@ w_status_t log_init(void) {
 		log_reset_buffer(buffer);
 	}
 
-	// Read the logger run count file
-	char run_count_buf[sizeof(uint32_t)] = {0};
-	uint32_t size = 0;
-	w_status_t status =
-		sd_card_file_read(LOG_RUN_COUNT_FILENAME, run_count_buf, sizeof(run_count_buf), &size);
-	// Get new run count
-	uint32_t run_count = 0;
-	if ((W_SUCCESS == status) && (sizeof(run_count_buf) >= size)) {
-		memcpy(&run_count, run_count_buf, sizeof(run_count));
-		run_count++;
-	} else {
-		// LOGRUN.BIN missing
-		run_count = 1;
-		status = sd_card_file_create(LOG_RUN_COUNT_FILENAME);
-		if (W_SUCCESS != status) {
-			logger_health.init_fs_create_write_failed = true;
-			return W_IO_ERROR;
+	// Initialize error buffers
+	for (int i = 0; i < NUM_ERROR_LOG_BUFFERS; i++) {
+		log_buffer_t *buffer = &log_error_buffers[i];
+		buffer->type = LOGGING_FORMATTING_ERROR;
+		buffer->next_msg_num_mutex = xSemaphoreCreateMutex();
+		if (NULL == buffer->next_msg_num_mutex) {
+			logger_health.init_os_failed = true;
+			return W_FAILURE;
 		}
+		buffer->msgs_done_semaphore = xSemaphoreCreateCounting(ERROR_MSGS_PER_BUFFER, 0);
+		if (NULL == buffer->msgs_done_semaphore) {
+			logger_health.init_os_failed = true;
+			return W_FAILURE;
+		}
+		log_reset_buffer(buffer);
 	}
 
-	// Write new run count to file
-	memcpy(run_count_buf, &run_count, sizeof(run_count));
-	// use append=true to overwrite the existing count
-	status |= sd_card_file_write(LOG_RUN_COUNT_FILENAME, run_count_buf, sizeof(run_count_buf),
-	                             false, &size);
-
-	// Form log filenames using the run count
-	snprintf_(error_log_filename, sizeof(error_log_filename), "%08" PRIx32 ".ERR", run_count);
-	snprintf_(text_log_filename, sizeof(text_log_filename), "%08" PRIx32 ".TXT", run_count);
-	snprintf_(data_log_filename, sizeof(data_log_filename), "%08" PRIx32 ".BIN", run_count);
-
 	// Create log files
-	status |= sd_card_file_create(error_log_filename);
-	status |= sd_card_file_create(text_log_filename);
-	status |= sd_card_file_create(data_log_filename);
+	w_status_t status = logging_formatter_create_file(&text_ctx, LOGGING_FORMATTING_TEXT);
+	status |= logging_formatter_create_file(&data_ctx, LOGGING_FORMATTING_DATA);
+	status |= logging_formatter_create_file(&error_ctx, LOGGING_FORMATTING_ERROR);
 
 	if (W_SUCCESS == status) {
 		logger_health.is_init = true;
@@ -370,9 +328,9 @@ w_status_t log_init(void) {
 	return status;
 }
 
-w_status_t log_error(log_error_site_t *log_error_site, uint32_t timeout, log_file_id_t file_ID,
+w_status_t log_error(log_error_site_t *log_error_site, uint32_t timeout, log_file_id_t file_id,
                      uint16_t line_number, log_error_id_t error_code,
-                     const uint32_t args[LOG_ERROR_MAX_ARGS]) {
+                     const uint32_t args[MAX_LOG_ERROR_ARGS]) {
 	uint32_t timestamp = 0;
 	(void)timer_get_ms(&timestamp);
 
@@ -397,23 +355,25 @@ w_status_t log_error(log_error_site_t *log_error_site, uint32_t timeout, log_fil
 	log_buffer_t *const buffer = &log_error_buffers[current_error_buf_num];
 
 	// Get current task
-	log_task_id_t task_ID = (log_task_id_t)uxTaskGetTaskNumber(xTaskGetCurrentTaskHandle());
+	log_task_id_t task_id = (log_task_id_t)uxTaskGetTaskNumber(xTaskGetCurrentTaskHandle());
 
 	// Aggregate if possible, must be same buffer and version
-	if (current_error_buf_num == log_error_site->last_logged_buffer &&
-	    current_error_buf_versions[current_error_buf_num] == log_error_site->last_logged_version) {
+	if ((current_error_buf_num == log_error_site->last_logged_buffer) &&
+	    (current_error_buf_versions[current_error_buf_num] ==
+	     log_error_site->last_logged_version)) {
 		// Read previous characters into struct
 		log_error_msg_t prev_msg = {0};
 
 		// Pointer to this site's previous message (safe: same buffer + version checked above)
-		char *const prev_dest =
+		uint8_t *const prev_dest =
 			buffer->data + (log_error_site->last_logged_msg_num * MAX_ERROR_MSG_LENGTH);
 
 		memcpy(&prev_msg, prev_dest, sizeof(prev_msg));
 
-		// To aggregate, must be same task, within last second, and same arguments
-		if (task_ID == prev_msg.log_task_id && (timestamp - prev_msg.timestamp) <= 1000 &&
-		    memcmp(args, prev_msg.args, sizeof(prev_msg.args)) == 0) {
+		// To aggregate, must be same error, same task, within last second, and same arguments
+		if ((error_code == prev_msg.log_error_id) && (task_id == prev_msg.log_task_id) &&
+		    ((timestamp - prev_msg.timestamp) <= MAX_ERROR_LOGGING_DUPLICATION_PERIOD_MS) &&
+		    (memcmp(args, prev_msg.args, sizeof(prev_msg.args)) == 0)) {
 			if (prev_msg.counter < UINT16_MAX) {
 				prev_msg.counter++;
 			}
@@ -422,7 +382,7 @@ w_status_t log_error(log_error_site_t *log_error_site, uint32_t timeout, log_fil
 			memcpy(prev_dest + offsetof(log_error_msg_t, counter), &prev_msg.counter,
 			       sizeof(prev_msg.counter));
 
-			// Early sucessful return due to aggregatae
+			// Early successful return due to aggregate
 			xSemaphoreGive(log_error_write_mutex);
 			return W_SUCCESS;
 		}
@@ -453,7 +413,7 @@ w_status_t log_error(log_error_site_t *log_error_site, uint32_t timeout, log_fil
 		current_error_buf_num = (current_error_buf_num + 1) % NUM_ERROR_LOG_BUFFERS;
 	}
 
-	// If the buffer is already full, an error has occured
+	// If the buffer is already full, an error has occurred
 	if (error_msg_num >= ERROR_MSGS_PER_BUFFER) {
 		logger_health.invalid_region_moments++;
 		logger_health.region_overflow = true;
@@ -466,10 +426,10 @@ w_status_t log_error(log_error_site_t *log_error_site, uint32_t timeout, log_fil
 	log_error_msg_t new_error_msg = {
 		.timestamp = timestamp,
 		.log_error_id = error_code,
-		.log_task_id = task_ID,
-		.log_file_id = file_ID,
+		.log_task_id = task_id,
+		.log_file_id = file_id,
 		.line_number = line_number,
-		.counter = 0,
+		.counter = 1,
 	};
 	memcpy(new_error_msg.args, args, sizeof(new_error_msg.args));
 
@@ -552,7 +512,7 @@ w_status_t log_text(uint32_t timeout, log_level_t level, const char *source, con
 	}
 
 	// Get pointer to message region to write to
-	char *const msg_dest = buffer->data + (msg_num * MAX_TEXT_MSG_LENGTH);
+	uint8_t *const msg_dest = buffer->data + (msg_num * MAX_TEXT_MSG_LENGTH);
 
 	// Determine the string to display for log severity
 	const char *level_string = "";
@@ -576,8 +536,9 @@ w_status_t log_text(uint32_t timeout, log_level_t level, const char *source, con
 
 	uint32_t chars_written = 0;
 	// Write log message header to region
-	chars_written += snprintf_(msg_dest + chars_written, MAX_TEXT_MSG_LENGTH - chars_written,
-	                           "[%" PRIu32 "] %s; %s; ", timestamp, level_string, source);
+	chars_written +=
+		snprintf_((char *)msg_dest + chars_written, MAX_TEXT_MSG_LENGTH - chars_written,
+		          "[%" PRIu32 "] %s; %s; ", timestamp, level_string, source);
 	// If truncated, set first char to '!'
 	if (chars_written >= MAX_TEXT_MSG_LENGTH) {
 		msg_dest[0] = '!';
@@ -586,8 +547,8 @@ w_status_t log_text(uint32_t timeout, log_level_t level, const char *source, con
 		// Write log message contents to region
 		va_list format_args;
 		va_start(format_args, format);
-		chars_written += vsnprintf_(msg_dest + chars_written, MAX_TEXT_MSG_LENGTH - chars_written,
-		                            format, format_args);
+		chars_written += vsnprintf_((char *)msg_dest + chars_written,
+		                            MAX_TEXT_MSG_LENGTH - chars_written, format, format_args);
 		va_end(format_args);
 		// If truncated, set first char to '!'
 		if (chars_written >= MAX_TEXT_MSG_LENGTH) {
@@ -664,7 +625,7 @@ w_status_t log_data(uint32_t timeout, log_data_type_t type, const log_data_conta
 
 	// Write the message to the buffer
 	w_status_t res = log_data_write_to_region(buffer, msg_num, type, timestamp, data);
-	if (W_INVALID_PARAM == res) {
+	if ((W_OVERFLOW == res) || (W_INVALID_PARAM == res)) {
 		// msg_num was invalid (is_init, buffer, data must all have made sense at this point)
 		logger_health.invalid_region_moments++;
 		logger_health.region_overflow = true;
@@ -673,32 +634,10 @@ w_status_t log_data(uint32_t timeout, log_data_type_t type, const log_data_conta
 	return res;
 }
 
-static sd_card_file_ctx_t error_file_ctx;
-static sd_card_file_ctx_t text_file_ctx;
-static sd_card_file_ctx_t data_file_ctx;
-
 void log_task(void *argument) {
 	(void)argument;
 
 	log_buffer_t *buffer_to_print = NULL;
-
-	// Open persistent streaming files.
-	// Keep these open for the duration of logging to avoid FAT traversal overhead.
-	// write the file names
-	memcpy(error_file_ctx.filename, error_log_filename, sizeof(error_file_ctx.filename));
-	memcpy(text_file_ctx.filename, text_log_filename, sizeof(text_file_ctx.filename));
-	memcpy(data_file_ctx.filename, data_log_filename, sizeof(data_file_ctx.filename));
-
-	// Open the files and record if either failed to open
-	const bool error_open_failed = (sd_card_file_open(&error_file_ctx) != W_SUCCESS);
-	const bool text_open_failed = (sd_card_file_open(&text_file_ctx) != W_SUCCESS);
-	const bool data_open_failed = (sd_card_file_open(&data_file_ctx) != W_SUCCESS);
-
-	if (error_open_failed || text_open_failed || data_open_failed) {
-		logger_health.file_open_errs +=
-			(uint32_t)error_open_failed + (uint32_t)text_open_failed + (uint32_t)data_open_failed;
-		logger_health.fs_open_flush_failed = true;
-	}
 
 	uint32_t last_text_logging_time = 0;
 	if (timer_get_ms(&last_text_logging_time) != W_SUCCESS) {
@@ -731,9 +670,9 @@ void log_task(void *argument) {
 		    (xSemaphoreTake(log_error_write_mutex, 0) == pdPASS)) {
 			log_buffer_t *error_buffer = &log_error_buffers[current_error_buf_num];
 
-			// Only flush if there is at least one messag and it isn't already full
-			if (!error_buffer->is_full && (error_buffer->next_msg_num > 0)) {
-				// Incremement buffer
+			// Only flush if there is at least one message and it isn't already full
+			if ((!error_buffer->is_full) && (error_buffer->next_msg_num > 0)) {
+				// Increment buffer
 				error_buffer->is_full = true;
 				current_error_buf_versions[current_error_buf_num]++;
 				current_error_buf_num = (current_error_buf_num + 1) % NUM_ERROR_LOG_BUFFERS;
@@ -752,8 +691,7 @@ void log_task(void *argument) {
 		bool have_msg = false;
 		uint32_t msgs_done = 0;
 		uint32_t max_msgs = DATA_MSGS_PER_BUFFER;
-		uint32_t write_size = LOG_BUFFER_SIZE;
-		sd_card_file_ctx_t *file_ctx = &data_file_ctx;
+		formatter_file_ctx_t *file_ctx = &data_ctx;
 		uint32_t log_write_try_count = 0;
 		// check data
 		if ((xQueueReceive(data_buffers_queue, &buffer_to_print, 100) == pdPASS) &&
@@ -763,20 +701,16 @@ void log_task(void *argument) {
 		} else if (xQueueReceive(text_buffers_queue, &buffer_to_print, 10) == pdPASS) {
 			log_write_try_count = TEXT_WRITE_TRY_COUNT;
 			max_msgs = TEXT_MSGS_PER_BUFFER;
-			file_ctx = &text_file_ctx;
+			file_ctx = &text_ctx;
 			have_msg = true;
 
 			if (timer_get_ms(&cur_timestamps) == W_SUCCESS) {
 				last_text_logging_time = cur_timestamps;
 			}
 		} else if (xQueueReceive(error_buffers_queue, &buffer_to_print, 10) == pdPASS) {
-			// NEEDS LOTS OF REVIEWING
 			log_write_try_count = ERROR_WRITE_TRY_COUNT;
-			// Buffer may be partially filled (force-flushed): only wait for / write used slots so
-			// the zeroed tail never reaches the SD card for the decoder to misread.
 			max_msgs = buffer_to_print->next_msg_num;
-			write_size = max_msgs * MAX_ERROR_MSG_LENGTH;
-			file_ctx = &error_file_ctx;
+			file_ctx = &error_ctx;
 			have_msg = true;
 
 			if (timer_get_ms(&cur_timestamps) == W_SUCCESS) {
@@ -798,33 +732,25 @@ void log_task(void *argument) {
 			// try several times to buffer to SD card
 			uint32_t size = 0;
 			for (uint32_t i = 0; i < log_write_try_count; i++) {
-				uint32_t open_start_ms = 0;
-				timer_get_ms(&open_start_ms);
-				if (sd_card_file_write_open(file_ctx, buffer_to_print->data, write_size, &size) ==
+				uint32_t write_start_ms = 0;
+				if (timer_get_ms(&write_start_ms) != W_SUCCESS) {
+					write_start_ms = UINT32_MAX;
+					log_text(10, LOG_LVL_WARN, "timer", "timer failed to get time");
+				}
+				if (logging_formatter_write(buffer_to_print->data, LOG_BUFFER_SIZE, file_ctx) ==
 				    W_SUCCESS) {
-					uint32_t open_end_ms = 0;
-					timer_get_ms(&open_end_ms);
-					/*
-					 * Sync after every buffer for maximum data retention.
-					 * Consider reducing this to periodic syncs once reliability
-					 * is confirmed.
-					 */
-					uint32_t sync_start_ms = 0;
-					timer_get_ms(&sync_start_ms);
-					if (sd_card_file_sync(file_ctx) == W_SUCCESS) {
-						uint32_t sync_end_ms = 0;
-						timer_get_ms(&sync_end_ms);
-
-						// REMOVE BEFORE FLIGHT
-						log_text(10, LOG_LVL_INFO, "logger_write",
-						         "open_time=%d, sync_time=%d, try=%d", open_end_ms - open_start_ms,
-						         sync_end_ms - sync_start_ms, i + 1);
-						gpio_toggle(GPIO_PIN_BLUE_LED, 0);
-						break;
-					} else {
-						log_text(10, LOG_LVL_WARN, "logger", "sd_card_file_sync failed on try %d",
-						         i + 1);
+					uint32_t write_end_ms = 0;
+					if (timer_get_ms(&write_end_ms) != W_SUCCESS) {
+						write_end_ms = UINT32_MAX;
+						log_text(10, LOG_LVL_WARN, "timer", "timer failed to get time");
 					}
+					log_text(10, LOG_LVL_INFO, "logger_write", "open_time=%d, try=%d",
+					         write_end_ms - write_start_ms, i + 1);
+					gpio_toggle(GPIO_PIN_BLUE_LED, 0);
+					break;
+				} else {
+					log_text(10, LOG_LVL_WARN, "logger",
+					         "logging_formatter_write failed on try %d", i + 1);
 				}
 
 				gpio_toggle(GPIO_PIN_RED_LED, 0);
@@ -913,10 +839,10 @@ health_status_t logger_get_status(void) {
 	         logger_health.log_write_timeouts, logger_health.invalid_region_moments);
 
 	log_text(10, LOG_LVL_INFO, "logger",
-	         "q_fail=%lu, no_buf=%lu, flush_fail=%lu, f_open_err=%lu, unsafe_fl=%lu, nparam=%lu",
+	         "q_fail=%lu, no_buf=%lu, flush_fail=%lu, unsafe_fl=%lu, nparam=%lu",
 	         logger_health.queue_send_fails, logger_health.no_full_buf_moments,
-	         logger_health.buffer_flush_fails, logger_health.file_open_errs,
-	         logger_health.unsafe_buffer_flushes, logger_health.null_param_count);
+	         logger_health.buffer_flush_fails, logger_health.unsafe_buffer_flushes,
+	         logger_health.null_param_count);
 
 	return status;
 }

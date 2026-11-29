@@ -24,11 +24,11 @@
 #include "cmsis_os2.h"
 #include "cordic.h"
 #include "dma.h"
-#include "fatfs.h"
 #include "fdcan.h"
 #include "fmac.h"
 #include "gpio.h"
 #include "i2c.h"
+#include "mdma.h"
 #include "octospi.h"
 #include "sdmmc.h"
 #include "tim.h"
@@ -38,6 +38,10 @@
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
 #include "application/init/init.h"
+
+#ifdef ENABLE_BENCHMARK
+#include "common/benchmark/benchmark.h"
+#endif
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -66,7 +70,6 @@ void SystemClock_Config(void);
 void PeriphCommonClock_Config(void);
 static void MPU_Config(void);
 void MX_FREERTOS_Init(void);
-
 /* USER CODE BEGIN PFP */
 
 /* USER CODE END PFP */
@@ -111,6 +114,7 @@ int main(void) {
 	MX_GPIO_Init();
 	MX_DMA_Init();
 	MX_BDMA_Init();
+	MX_MDMA_Init();
 	MX_CORDIC_Init();
 	MX_FMAC_Init();
 	MX_FDCAN3_Init();
@@ -131,9 +135,13 @@ int main(void) {
 	MX_TIM1_Init();
 	MX_UART7_Init();
 	MX_TIM2_Init();
-	MX_FATFS_Init();
 	MX_TIM5_Init();
+	MX_TIM23_Init();
 	/* USER CODE BEGIN 2 */
+
+#ifdef ENABLE_BENCHMARK
+	DWT_init();
+#endif
 
 	// this should be our only change in main.c - the rest is auto-gen. This is the entrypoint to
 	// our actual code
@@ -225,7 +233,7 @@ void PeriphCommonClock_Config(void) {
 	/** Initializes the peripherals clock
 	 */
 	PeriphClkInitStruct.PeriphClockSelection =
-		RCC_PERIPHCLK_OSPI | RCC_PERIPHCLK_ADC | RCC_PERIPHCLK_FDCAN;
+		RCC_PERIPHCLK_OSPI | RCC_PERIPHCLK_ADC | RCC_PERIPHCLK_SDMMC | RCC_PERIPHCLK_FDCAN;
 	PeriphClkInitStruct.PLL2.PLL2M = 1;
 	PeriphClkInitStruct.PLL2.PLL2N = 48;
 	PeriphClkInitStruct.PLL2.PLL2P = 2;
@@ -235,6 +243,7 @@ void PeriphCommonClock_Config(void) {
 	PeriphClkInitStruct.PLL2.PLL2VCOSEL = RCC_PLL2VCOWIDE;
 	PeriphClkInitStruct.PLL2.PLL2FRACN = 0;
 	PeriphClkInitStruct.OspiClockSelection = RCC_OSPICLKSOURCE_PLL2;
+	PeriphClkInitStruct.SdmmcClockSelection = RCC_SDMMCCLKSOURCE_PLL2;
 	PeriphClkInitStruct.FdcanClockSelection = RCC_FDCANCLKSOURCE_PLL2;
 	PeriphClkInitStruct.AdcClockSelection = RCC_ADCCLKSOURCE_PLL2;
 	if (HAL_RCCEx_PeriphCLKConfig(&PeriphClkInitStruct) != HAL_OK) {
