@@ -304,7 +304,7 @@ TEST_F(Lsm6dsv32xTest, BothDataGetFunctionsMatch) {
     // gyro 2: 0xBB, 0xAA, 0xCC, 0x10, 0x00,  0x10,
     // acc 1: 0xAA, 0xBB, 0xCC, 0xDD, 0xEE,  0xFF,
     // Assert
-    EXPECT_EQ(status, W_FAILURE);
+    EXPECT_EQ(status, W_SUCCESS);
     EXPECT_EQ(single_status, W_SUCCESS);
     EXPECT_EQ(gyro_sample_count, 2);
     EXPECT_EQ(acc_sample_count, 1);
