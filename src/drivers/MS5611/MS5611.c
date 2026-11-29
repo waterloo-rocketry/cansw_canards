@@ -13,7 +13,7 @@
 
 #include "semphr.h"
 
-BENCHMARK_FILE_INIT(5, 2500);
+BENCHMARK_FILE_INIT(5, 5000);
 
 /* Period between successive pressure samples taken by ms5611_task at 100 hz */
 #define MS5611_TASK_PERIOD_MS 10

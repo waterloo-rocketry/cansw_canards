@@ -17,7 +17,7 @@
 #include "semphr.h"
 #include "third_party/printf/printf.h"
 
-BENCHMARK_FILE_INIT(1, 2500);
+BENCHMARK_FILE_INIT(1, 6500);
 
 // number of times to try writing a log message in case fails once
 #define DATA_WRITE_TRY_COUNT 50

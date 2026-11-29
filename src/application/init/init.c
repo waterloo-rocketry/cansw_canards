@@ -43,7 +43,7 @@ extern void get_nav_codegen_benchmark_data(benchmark_data_t p_datas[10]);
 extern void get_fsm_benchmark_data(benchmark_data_t p_datas[5]);
 #ifdef ENABLE_BENCHMARK
 extern void get_log_benchmark_data(benchmark_data_t p_datas[1]);
-extern void get_sd_card_benchmark_data(benchmark_data_t p_datas[2]);
+extern void get_log_formatter_benchmark_data(benchmark_data_t p_datas[2]);
 extern void get_baro_benchmark_data(benchmark_data_t p_datas[5]);
 extern void get_ad_board_benchmark_data(benchmark_data_t p_datas[1]);
 extern void get_imu_benchmark_data(benchmark_data_t p_datas[4]);
@@ -247,7 +247,7 @@ static void system_init_task(void *arg) {
 		uint8_t active_mask;
 	} io_benchmark_groups[] = {
 		{"log", get_log_benchmark_data, 1, 0x01},
-		{"sd_card", get_sd_card_benchmark_data, 2, 0x03},
+		{"log_formatter", get_log_formatter_benchmark_data, 2, 0x03},
 		{"baro", get_baro_benchmark_data, 5, 0x1f},
 		{"ad_board", get_ad_board_benchmark_data, 1, 0x01},
 		{"imu", get_imu_benchmark_data, 4, 0x0b},
