@@ -546,8 +546,6 @@ static w_status_t max_rate_accel_log(void) {
 	// compare the first timestamp because it's guaranteed to be
 	if (raw_accs[0].timestamp_ms == last_max_rate_accel_timestamp_ms) {
 		// re-reading the same burst, so just ignore it
-		// TODO: REMOVE
-		log_text(10, LOG_LVL_INFO, "testing", "SAME TIMESTAMP");
     sensor_handler_state.accel_burst_stats.success_count++;
 		return W_SUCCESS;
 	}
@@ -1133,7 +1131,7 @@ health_status_t sensor_handler_get_status(void) {
 
 	log_text(0, LOG_LVL_INFO, "SensorHandler",
 	         "Board IMU fail: %lu, "
-           "Board IMU accel burst fail: %lu, ",
+           "Board IMU accel burst fail: %lu, "
 	         "Board Mag fail: %lu, "
 	         "Board Baro fail: %lu",
 	         sensor_handler_state.board_imu_stats.failure_count,
