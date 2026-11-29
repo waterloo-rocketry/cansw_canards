@@ -6,9 +6,9 @@
 #include <string.h>
 // Include headers for structs used in log_data_container_t
 #include "application/health_checks/health_checks.h"
+#include "application/logging_formatter/logging_formatter.h"
 #include "application/sensor_handler/sensor_handler.h"
 #include "common/gnc/gnc_types.h"
-#include "application/logging_formatter/logging_formatter.h"
 #include "drivers/altimu-10/altimu-10.h"
 #include "log_definitions.h"
 #include "stm32h7xx_hal.h"
@@ -318,9 +318,9 @@ static inline uint32_t log_error_arg_f32(float f) {
 	({                                                                                             \
 		static log_error_site_t this_site = {0};                                                   \
 		STATIC_ASSERT(sizeof((double[]){0, ##__VA_ARGS__}) <=                                      \
-		                  (1 + MAX_LOG_ERROR_ARGS) * sizeof(double),                              \
+		                  (1 + MAX_LOG_ERROR_ARGS) * sizeof(double),                               \
 		              "LOG_ERROR takes at most 5 arguments");                                      \
-		const uint32_t log_error_args_[MAX_LOG_ERROR_ARGS] =                                      \
+		const uint32_t log_error_args_[MAX_LOG_ERROR_ARGS] =                                       \
 			LOG_ERROR_PACK(0, ##__VA_ARGS__, 0, 0, 0, 0, 0, 0);                                    \
 		log_error(&this_site, timeout, LOG_FILE_ID, __LINE__, error_id, log_error_args_);          \
 	})

@@ -749,8 +749,8 @@ void log_task(void *argument) {
 					gpio_toggle(GPIO_PIN_BLUE_LED, 0);
 					break;
 				} else {
-					log_text(10, LOG_LVL_WARN, "logger",
-					         "logging_formatter_write failed on try %d", i + 1);
+					log_text(10, LOG_LVL_WARN, "logger", "logging_formatter_write failed on try %d",
+					         i + 1);
 				}
 
 				gpio_toggle(GPIO_PIN_RED_LED, 0);
