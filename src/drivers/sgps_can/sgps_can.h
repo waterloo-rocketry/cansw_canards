@@ -13,12 +13,12 @@
  * @brief enum for gps direction type sent over CAN in uint8_t
  * @note for longitude direction it should only be E or W, for latitude direction it should be N or S
  */
-enum gps_direction_t {
+typedef enum {
     N = 78,
     S = 83,
     E = 69,
     W = 87
-};
+}gps_direction_t;
 
 /**
  * @brief Structure to hold GPS longitude data
