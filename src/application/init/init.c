@@ -163,7 +163,8 @@ static void system_init_task(void *arg) {
 	}
 
 	done_sys_init = true;
-	flash_file_t p_file;
+
+	flash_file_t file= {FLASH_FILE_NOT_INIT, {NULL}, false, 0, {0}, 0, false, {0}, {NULL, NULL,0}};
 	lfs_size_t p_read_size;
 	const char *message = "hello, how long does it take to write 53 characters?";
 	char read_buffer[100];
@@ -185,25 +186,25 @@ static void system_init_task(void *arg) {
 
 	for (int k=0; k<100;k++){
 		if (0 == k%10){
-			snprintf(filename, 13, "%07d.bin", counter);
+			snprintf(filename, 13, "%08x.pdf", counter);
 		}
 		else{
-			snprintf(filename, 13, "%08d.bin", counter);
+			snprintf(filename, 13, "%08x.bin", counter);
 		}
 		SINGLE_BENCHMARK_START(1);
-		flash_file_open(&p_file, filename, LFS_O_RDWR| LFS_O_CREAT);
+		flash_file_open(&file, filename, LFS_O_RDWR| LFS_O_CREAT);
 		SINGLE_BENCHMARK_END(1);
 		SINGLE_BENCHMARK_START(2);
-		flash_file_write(&p_file, message, 60, 5, 1);
+		flash_file_write(&file, message, 60, 5, 1);
 		SINGLE_BENCHMARK_END(2);
 		SINGLE_BENCHMARK_START(6);
-		flash_file_sync(&p_file);
+		flash_file_sync(&file);
 		SINGLE_BENCHMARK_END(6);
 		SINGLE_BENCHMARK_START(3);
-		flash_file_read(&p_file, read_buffer, 30, 5, 0, &p_read_size);
+		flash_file_read(&file, file.buffer, 30, 5, 0, &p_read_size);
 		SINGLE_BENCHMARK_END(3);
 		SINGLE_BENCHMARK_START(4);
-		flash_file_close(&p_file);
+		flash_file_close(&file);
 		SINGLE_BENCHMARK_END(4);
 		counter+=1;
 	}
@@ -232,7 +233,12 @@ static void system_init_task(void *arg) {
 	GET_BENCHMARK_STAT(7, &benchmark_7);
 	uint32_t reformat_time= BENCH_CYCLES_TO_US(benchmark_7.last);
 	uint32_t tot= init_time + open_time + write_time + sync_time + read_time + close_time + clear_logs_time + reformat_time;
-
+	//error handling 
+	flash_file_open(&file, "00000001.bin", LFS_O_RDWR);
+	flash_file_read(&file, file.buffer, 53, 5, 0, NULL);
+	flash_file_write(&file, message, 53, 0, 0);
+	flash_file_sync(&file);
+	flash_file_close(&file);
 
 	// Create FreeRTOS tasks
 	BaseType_t task_status = pdTRUE;
