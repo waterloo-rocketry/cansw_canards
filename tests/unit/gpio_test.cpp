@@ -12,10 +12,8 @@ extern "C" {
 
 DEFINE_FFF_GLOBALS;
 
-// update this list as the amount of interrupts that are 
-void test_isr_0(void) {}
-void test_isr_1(void) {}
-void test_isr_2(void) {}
+static gpio_isr_callback_t g_test_isr_map[MAX_GPIO_INTERRUPTS + 1] = {0};
+void test_isr(void) {}
 
 // Test fixture for GPIO tests
 class GpioTest : public ::testing::Test {
@@ -28,6 +26,11 @@ protected:
         RESET_FAKE(xSemaphoreTake);
         RESET_FAKE(xSemaphoreGive);
         FFF_RESET_HISTORY();
+
+        // link all of the callbacks to a single isr
+        for (uint8_t i = 0 ; i < (MAX_GPIO_INTERRUPTS + 1); ++i) {
+            g_test_isr_map[i] = test_isr;
+        }
     }
 
     void TearDown() override {}
@@ -212,7 +215,7 @@ TEST_F(GpioTest, ToggleInvalidPinReturnsError) {
 
 TEST_F(GpioTest, RegisterISRSuccess) {
     // Act
-    w_status_t status = gpio_register_interrupt_callback(test_isr_0, 0);
+    w_status_t status = gpio_register_interrupt_callback(g_test_isr_map[0], 0);
 
     // Assert
     EXPECT_EQ(status, W_SUCCESS);
@@ -230,19 +233,21 @@ TEST_F(GpioTest, RegisterISRFailTooManyRegisters) {
     // Act
     // TODO: change depending on number of GPIO pin to register
     // make sure the errors occur at the right times
-    w_status_t status = gpio_register_interrupt_callback(test_isr_0, 0);
-    EXPECT_EQ(status, W_SUCCESS);
-    status = gpio_register_interrupt_callback(test_isr_1, 1);
-    EXPECT_EQ(status, W_SUCCESS);
-    status = gpio_register_interrupt_callback(test_isr_2, 4);
+    w_status_t status = W_SUCCESS;
+    for (uint8_t i = 0; i < MAX_GPIO_INTERRUPTS; ++i) {
+        status = gpio_register_interrupt_callback(g_test_isr_map[i], i);
+        EXPECT_EQ(status, W_SUCCESS);
+    }
+    
+    status = gpio_register_interrupt_callback(g_test_isr_map[MAX_GPIO_INTERRUPTS], MAX_GPIO_INTERRUPTS);
     EXPECT_EQ(status, W_FAILURE);
 }
 
 TEST_F(GpioTest, RegisterISRFailSameRegister) {
     // Act
     // make sure the errors occur at the right times
-    w_status_t status = gpio_register_interrupt_callback(test_isr_0, 0);
+    w_status_t status = gpio_register_interrupt_callback(g_test_isr_map[0], 0);
     EXPECT_EQ(status, W_SUCCESS);
-    status = gpio_register_interrupt_callback(test_isr_1, 0);
+    status = gpio_register_interrupt_callback(g_test_isr_map[1], 0);
     EXPECT_EQ(status, W_INVALID_PARAM);
 }
