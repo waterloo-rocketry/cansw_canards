@@ -76,7 +76,7 @@ static w_status_t flash_remount() {
 	for (uint8_t file_i = 0; file_i < MAX_NUM_FILES; file_i++) {
 		if (NULL != open_files[file_i]) {
 			if ((LFS_ERR_OK != lfs_file_close(&lfs, &(open_files[file_i]->file))) &&
-			    (FORCE_REMOUNT_ON_CLOSE_ERR)) {
+			    (!FORCE_REMOUNT_ON_CLOSE_ERR)) {
 				return W_FAILURE;
 			}
 			(open_files[file_i]->status) = FLASH_FILE_CLOSED;
