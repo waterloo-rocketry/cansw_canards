@@ -13,11 +13,29 @@
 // Motor IDs
 typedef enum {
 	HBL3850_MOTOR_1 = 0,
-	HBL3850_MOTOR_2,
-	HBL3850_MOTOR_3,
-	HBL3850_MOTOR_4,
-	HBL3850_MOTOR_COUNT
+	HBL3850_MOTOR_2 = 1,
+	HBL3850_MOTOR_3 = 2,
+	HBL3850_MOTOR_4 = 3,
+	HBL3850_MOTOR_COUNT = 4
 } hbl3850_motor_id_t;
+
+// CircuitStatus error flags
+typedef enum {
+	HBL3850_NODE_HEALTH_OK = 0,
+	// below are unused
+	HBL3850_NODE_HEALTH_WARNING = 1,
+	HBL3850_NODE_HEALTH_ERROR = 2,
+	HBL3850_NODE_HEALTH_CRITICAL = 3
+} hbl3850_node_health_t;
+
+// CircuitStatus error flags
+typedef enum {
+	HBL3850_NODE_MODE_OPERATIONAL = 0,
+	HBL3850_NODE_HEALTH_INITIALIZATION = 1, // not used by HBL3850
+	HBL3850_NODE_HEALTH_MAINTANCE = 2,
+	HBL3850_NODE_HEALTH_SOFTWARE_UPDATE = 3,
+	HBL3850_NODE_HEALTH_OFFLINE = 7 // not used by HBL3850
+} hbl3850_node_mode_t;
 
 // CircuitStatus error flags
 typedef enum {
@@ -49,15 +67,15 @@ typedef struct {
  * circuit and temperature errors
  */
 typedef struct {
-	uint8_t node_health;
-	uint8_t node_mode;
+	hbl3850_node_health_t node_health;
+	hbl3850_node_mode_t node_mode;
 	uint32_t nodestatus_timestamp_ms;
 	float32_t voltage_v;
 	float32_t current_a;
-	uint8_t circuit_err_flags;
+	hbl3850_circuit_err_t circuit_err_flags;
 	uint32_t circuit_timestamp_ms;
 	float32_t temperature_c;
-	uint8_t temp_err_flags;
+	hbl3850_temp_err_t temp_err_flags;
 	uint32_t temp_timestamp_ms;
 } hbl3850_health_t;
 

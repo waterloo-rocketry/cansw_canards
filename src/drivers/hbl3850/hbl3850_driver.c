@@ -1,4 +1,4 @@
-#ifdef MOTOR_HBL3850
+#if defined(MOTOR_TYPE) && (MOTOR_TYPE == 1)
 // -DMOTOR_HBL3850 would need to be added to platformio.ini to use HBL3850 motors.
 
 #include <math.h>
@@ -11,8 +11,9 @@
 #include "task.h"
 
 #include "application/logger/log.h"
+#include "application/telemetry/telemetry.h"
+#include "drivers/hbl3850/hbl3850_driver.h"
 #include "drivers/timer/timer.h"
-#include "hbl3850_driver.h"
 #include "rocketlib.h"
 #include "stm32h7xx_hal.h"
 
@@ -120,15 +121,15 @@ typedef struct {
  * stored as raw bits (to limit operations in an ISR) and converted in hbl3850_get_health
  */
 typedef struct {
-	uint8_t node_health;
-	uint8_t node_mode;
+	hbl3850_node_health_t node_health;
+	hbl3850_node_mode_t node_mode;
 	uint32_t nodestatus_timestamp_ms;
 	uint16_t voltage_bits; // float16, volts
 	uint16_t current_bits; // float16, amps
-	uint8_t circuit_err_flags;
+	hbl3850_circuit_err_t circuit_err_flags;
 	uint32_t circuit_timestamp_ms;
 	uint16_t temperature_bits; // float16, Kelvin
-	uint8_t temp_err_flags;
+	hbl3850_temp_err_t temp_err_flags;
 	uint32_t temp_timestamp_ms;
 } hbl3850_health_raw_t;
 
@@ -187,6 +188,7 @@ typedef struct {
 	uint32_t status_crc_fails; // Actuator.Status transfer CRC mismatches
 	uint32_t status_seq_drops; // out-of-sequence Status frames
 	uint32_t fdcan_stop_fails;
+	uint32_t sd_log_data_fails;
 } hbl3850_driver_health_t;
 
 static const uint16_t LOG_WAIT_MS = 0;
@@ -206,6 +208,41 @@ static uint32_t last_crc_fails = 0;
 // Final phase of the motor test procedure, each held for MOTOR_TEST_STEP_MS
 static const float32_t MOTOR_TEST_STEP_SEQUENCE_DEG[] = {-20.0F, -10.0F, 10.0F,  20.0F, 10.0F,
                                                          0.0F,   -10.0F, -20.0F, 20.0F};
+
+/************************************** TELEM **************************************/
+#define MAX_MOTOR_ENCODER_SD_DELAY 100
+#define MAX_MOTOR_HEALTH_SD_DELAY 1000
+
+static w_status_t hbl3850_sd_telemetry(void) {
+	hbl3850_encoder_t motor_encode_fb = {0};
+	hbl3850_health_t motor_health_fb = {0};
+	for (hbl3850_motor_id_t motor_id = 0; motor_id < HBL3850_MOTOR_COUNT; ++motor_id) {
+		if (s_motors[motor_id].configured) {
+			if ((W_SUCCESS != hbl3850_get_encoder(motor_id, &motor_encode_fb)) ||
+			    (W_SUCCESS != hbl3850_get_health(motor_id, &motor_health_fb))) {
+				return W_FAILURE;
+			}
+
+			// set up the log data
+			log_data_container_t log_container = {0};
+
+			// motor
+			log_container.servo_motor.motor_id = motor_id;
+			log_container.servo_motor.motor_angle = motor_encode_fb.position_deg;
+			log_container.servo_motor.motor_current = motor_health_fb.current_a;
+			log_container.servo_motor.motor_voltage = motor_health_fb.voltage_v;
+			log_container.servo_motor.motor_temperature = motor_health_fb.temperature_c;
+
+			if (log_data(LOG_WAIT_MS, LOG_TYPE_SERVO_MOTOR, &log_container) != W_SUCCESS) {
+				s_driver_health.sd_log_data_fails++;
+				return W_FAILURE;
+			}
+		}
+	}
+	return W_SUCCESS;
+}
+
+/************************************** TELEM **************************************/
 
 w_status_t hbl3850_motor_init(hbl3850_motor_id_t motor_id, uint8_t node_id, uint8_t actuator_id) {
 	if (s_driver_health.is_init) {
@@ -658,7 +695,31 @@ w_status_t hbl3850_driver_init(FDCAN_HandleTypeDef *hfdcan, const uint32_t can_i
 	}
 	s_driver_health.is_init = true;
 	log_text(LOG_WAIT_MS, LOG_LVL_INFO, "hbl3850", "Init successful");
-	return W_SUCCESS;
+
+	// add the telem data points
+	// Register telemetry callbacks
+	// No telem sent during SLEEP or ERROR phases
+	static const telemetry_source_config_t telemetry_sources[] = {
+		{"Motor SD", hbl3850_sd_telemetry, STATE_IDLE, 1000 / 1},
+		{"Motor SD", hbl3850_sd_telemetry, STATE_PAD_FILTER, 1000 / 10},
+		{"Motor SD", hbl3850_sd_telemetry, STATE_PAD_NAV, 1000 / MAX_LOGGING_RATE_HZ},
+		{"Motor SD", hbl3850_sd_telemetry, STATE_BOOST, 1000 / MAX_LOGGING_RATE_HZ},
+		{"Motor SD", hbl3850_sd_telemetry, STATE_ACT_ALLOWED, 1000 / MAX_LOGGING_RATE_HZ},
+		{"Motor SD", hbl3850_sd_telemetry, STATE_RECOVERY, 1000 / 10},
+		{"Motor SD", hbl3850_sd_telemetry, STATE_SLEEPY, 1000 / 1},
+
+	};
+
+	static const size_t telemetry_source_count =
+		sizeof(telemetry_sources) / sizeof(telemetry_source_config_t);
+	w_status_t telemetry_register_status = W_SUCCESS;
+
+	// Register callbacks and check
+	for (size_t i = 0; i < telemetry_source_count; i++) {
+		telemetry_register_status |= telemetry_register(&telemetry_sources[i]);
+	}
+
+	return telemetry_register_status;
 }
 
 /**
@@ -1193,5 +1254,6 @@ w_status_t hbl3850_motor_test(hbl3850_motor_id_t motor_id) {
 	}
 	return W_SUCCESS;
 }
-
+#elif !defined(MOTOR_TYPE)
+#warning "REQUIRE A MOTOR_TYPE defined"
 #endif

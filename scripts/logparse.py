@@ -78,9 +78,9 @@ FORMATS = {
         "gyro",
     ]),
 
-    M(0x0C): Spec("servo_motor", "<fff",
+    M(0x0C): Spec("servo_motor", "<Lffff",
     [
-        "angle", "curr", "temp",
+        "id", "angle", "curr", "volt", "temp",
     ]),
 
     # Insert new types above this line in the format:

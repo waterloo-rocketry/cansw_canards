@@ -27,7 +27,11 @@
 #include "drivers/ad_breakout_board/ADXRS649.h"
 #include "drivers/ad_breakout_board/ad_breakout_board.h"
 #include "drivers/adc/adc.h"
+#if defined(MOTOR_TYPE) && (MOTOR_TYPE == 0)
 #include "drivers/ak45_driver/ak45_driver.h"
+#elif defined(MOTOR_TYPE) && (MOTOR_TYPE == 1)
+#include "drivers/hbl3850/hbl3850_driver.h"
+#endif
 #include "drivers/altimu-10/altimu-10.h"
 #include "drivers/gpio/gpio.h"
 #include "drivers/i2c/i2c.h"
@@ -44,7 +48,12 @@
 // Delay between initialization retries in milliseconds
 #define INIT_RETRY_DELAY_MS 1000
 
+#ifdef MOTOR_TYPE
 static const uint32_t MOTOR_INIT_TIMEOUT_MS = 10 * 1000; // 10 seconds
+#if (MOTOR_TYPE == 1)
+#define MOTOR_ID 0
+#endif
+#endif
 
 // Initialize task handles to NULL
 TaskHandle_t log_task_handle = NULL;
@@ -78,6 +87,7 @@ const uint32_t health_checks_task_priority = 10;
 bool done_sys_init = false;
 const uint32_t telem_task_priority = 10; // TODO: decide telem task priority
 
+#if defined(MOTOR_TYPE)
 // Motor calibration callback.
 // Run this in init to avoid blocking other tasks for too long, so blinky will
 // survive.
@@ -97,6 +107,7 @@ static w_status_t ak45_motor_calibration(const can_msg_t *msg) {
 	// default return
 	return W_SUCCESS;
 }
+#endif
 
 static void system_init_task(void *arg) {
 	// hotfix: allow time for .... stuff ?? ... before init.
@@ -119,7 +130,13 @@ static void system_init_task(void *arg) {
 	crit_status |= telemetry_init();
 
 	// motor init
+#if defined(MOTOR_TYPE) && (MOTOR_TYPE == 0)
 	non_crit_status |= ak45_driver_init(&hfdcan1, MOTOR_INIT_TIMEOUT_MS);
+#elif defined(MOTOR_TYPE) && (MOTOR_TYPE == 1)
+	non_crit_status |= hbl3850_driver_init(&hfdcan1, MOTOR_INIT_TIMEOUT_MS);
+	// TODO add the rest of the motors
+	non_crit_status |= hbl3850_motor_init(MOTOR_ID, 0xff, 0xff); // TODO Filler
+#endif
 
 	// init hardware drivers
 	crit_status |= gpio_init();
@@ -214,18 +231,28 @@ static void system_init_task(void *arg) {
 	init_task_handle = xTaskGetCurrentTaskHandle();
 
 	// register motor calibration
+#if defined(MOTOR_TYPE)
 	if (can_handler_act_cmd_register_callback(ACTUATOR_CANARD_MOTOR_CALIBRATION,
 	                                          &ak45_motor_calibration) != W_SUCCESS) {
 		log_text(0, LOG_LVL_FATAL, "SystemInit", "failed to add calibration callback");
+#if defined(MOTOR_TYPE) && (MOTOR_TYPE == 0)
 		ak45_send_disable_cmd();
+#endif
 	}
+#endif
 	// its blinky now
 	while (1) {
 		gpio_toggle(GPIO_PIN_GREEN_LED, 1);
 		vTaskDelay(500);
+
 		if (ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(0)) != 0) {
 			// TODO: TEST ONLY
+#if defined(MOTOR_TYPE) && (MOTOR_TYPE == 0)
 			if (ak45_hard_stop_calibrate(&ak45_calibration_config) != W_SUCCESS) {
+#elif defined(MOTOR_TYPE) && (MOTOR_TYPE == 1)
+			if (hbl3850_motor_test(MOTOR_ID) != W_SUCCESS) {
+#endif
+
 				log_text(0, LOG_LVL_FATAL, "SystemInit", "failed motor calibration");
 			}
 		}

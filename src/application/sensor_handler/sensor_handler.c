@@ -13,7 +13,12 @@
 #include "common/math/math.h"
 #include "drivers/MS5611/MS5611.h"
 #include "drivers/ad_breakout_board/ad_breakout_board.h"
+#if defined(MOTOR_TYPE) && (MOTOR_TYPE == 0)
 #include "drivers/ak45_driver/ak45_driver.h"
+#elif defined(MOTOR_TYPE) && (MOTOR_TYPE == 1)
+#include "drivers/hbl3850/hbl3850_driver.h"
+#endif
+
 #include "drivers/iis2mdc/IIS2MDC.h"
 #include "drivers/lsm6dsv32x/LSM6DSV32X.h"
 #include "drivers/movella/movella.h"
@@ -95,7 +100,13 @@ typedef struct {
 	sensor_health_state_t mti_baro_stats;
 	sensor_health_state_t motor_encoder_stats;
 
+#if defined(MOTOR_TYPE) && (MOTOR_TYPE == 0)
 	ak45_fault_code_t motor_fault_code;
+#elif defined(MOTOR_TYPE) && (MOTOR_TYPE == 1)
+	hbl3850_node_health_t motor_node_health;
+	hbl3850_circuit_err_t motor_circuit_err;
+	hbl3850_temp_err_t motor_temp_err;
+#endif
 } sensor_handler_state_t;
 
 static sensor_handler_state_t sensor_handler_state = {0};
@@ -813,50 +824,95 @@ static w_status_t read_movella_imu(sensor_handler_ctx_t *ctx, navigator_mti_meas
 	return W_FAILURE;
 }
 
-/**
- * @brief Read data from the motor
- * @param ctx pointer to the ctx storing the previously updated times for the sensors
- * @param encoder_data Pointer to store the converted data
- * @param curr_timestamp_ms the current time stamp for freshness calculations TODO
- * @return Status of the read operation
- */
-static w_status_t read_motor_meas(sensor_handler_ctx_t *ctx, navigator_1d_meas_t *encoder_data,
-                                  const uint32_t curr_timestamp_ms) {
-	ak45_feedback_t motor_feedback = {0};
-	w_status_t status = ak45_get_latest_feedback(&motor_feedback);
+// /**
+//  * @brief Read data from the motor
+//  * @param ctx pointer to the ctx storing the previously updated times for the sensors
+//  * @param encoder_data Pointer to store the converted data
+//  * @param curr_timestamp_ms the current time stamp for freshness calculations TODO
+//  * @return Status of the read operation
+//  */
+// static w_status_t read_motor_meas(sensor_handler_ctx_t *ctx, navigator_1d_meas_t *encoder_data,
+//                                   const uint32_t curr_timestamp_ms) {
 
-	if (W_SUCCESS == status) {
-		if ((motor_feedback.timestamp_ms) - (ctx->last_motor_encoder_timestamp_ms) <=
-		    MOTOR_ENCODER_FRESHNESS_TIMEOUT_MS) {
-			encoder_data->is_new = true;
+// #if defined(MOTOR_TYPE) && (MOTOR_TYPE == 0)
+// 	ak45_feedback_t motor_feedback = {0};
+// 	w_status_t status = ak45_get_latest_feedback(&motor_feedback);
 
-			encoder_data->meas = (motor_feedback.position_deg) * RAD_PER_DEG;
-			sensor_handler_state.motor_encoder_stats.success_count++;
-		} else {
-			encoder_data->is_new = false;
+// 	if (W_SUCCESS == status) {
+// 		if ((motor_feedback.timestamp_ms) - (ctx->last_motor_encoder_timestamp_ms) <=
+// 		    MOTOR_ENCODER_FRESHNESS_TIMEOUT_MS) {
+// 			encoder_data->is_new = true;
 
-			sensor_handler_state.motor_encoder_stats.failure_count++;
-		}
+// 			encoder_data->meas = (motor_feedback.position_deg) * RAD_PER_DEG;
+// 			sensor_handler_state.motor_encoder_stats.success_count++;
+// 		} else {
+// 			encoder_data->is_new = false;
 
-		// check for motor fault code
-		if (motor_feedback.fault_code != AK45_FAULT_NONE) {
-			sensor_handler_state.motor_encoder_stats.failure_count++;
-			sensor_handler_state.motor_fault_code = motor_feedback.fault_code;
-		}
+// 			sensor_handler_state.motor_encoder_stats.failure_count++;
+// 		}
 
-		// update timestamp
-		ctx->last_motor_encoder_timestamp_ms = (motor_feedback.timestamp_ms);
-	} else {
-		encoder_data->is_new = false;
-		sensor_handler_state.motor_encoder_stats.failure_count++;
-	}
+// 		// check for motor fault code
+// 		if (motor_feedback.fault_code != AK45_FAULT_NONE) {
+// 			sensor_handler_state.motor_encoder_stats.failure_count++;
+// 			sensor_handler_state.motor_fault_code = motor_feedback.fault_code;
+// 		}
 
-	// success is if at least one of the sensors updated
-	if ((!encoder_data->is_new)) {
-		return W_FAILURE;
-	}
-	return W_SUCCESS;
-}
+// 		// update timestamp
+// 		ctx->last_motor_encoder_timestamp_ms = (motor_feedback.timestamp_ms);
+// 	} else {
+// 		encoder_data->is_new = false;
+// 		sensor_handler_state.motor_encoder_stats.failure_count++;
+// 	}
+
+// 	// success is if at least one of the sensors updated
+// 	if ((!encoder_data->is_new)) {
+// 		return W_FAILURE;
+// 	}
+// 	return W_SUCCESS;
+// #elif defined(MOTOR_TYPE) && (MOTOR_TYPE == 1)
+
+// 	hbl3850_encoder_t motor_encoder_feedback = {0};
+// 	w_status_t status = hbl3850_get_encoder(&motor_encoder_feedback);
+
+// 	if (W_SUCCESS == status) {
+// 		if ((motor_encoder_feedback.timestamp_ms) - (ctx->last_motor_encoder_timestamp_ms) <=
+// 		    MOTOR_ENCODER_FRESHNESS_TIMEOUT_MS) {
+// 			encoder_data->is_new = true;
+
+// 			encoder_data->meas = (motor_encoder_feedback.position_deg) * RAD_PER_DEG;
+// 			sensor_handler_state.motor_encoder_stats.success_count++;
+// 		} else {
+// 			encoder_data->is_new = false;
+
+// 			sensor_handler_state.motor_encoder_stats.failure_count++;
+// 		}
+
+// 		// check for motor fault code
+// 		hbl3850_health_t motor_health_feedback = {0};
+// 		w_status_t status = hbl3850_get_health(&motor_health_feedback);
+
+// 		if ((W_SUCCESS != status) || (motor_health_feedback.node_health != HBL3850_NODE_HEALTH_OK)
+// || (motor_health_feedback.circuit_err_flags != HBL3850_CIRCUIT_ERR_NONE) ||
+// (motor_health_feedback.temp_err_flags != HBL3850_TEMP_ERR_NONE)) {
+// 			sensor_handler_state.motor_encoder_stats.failure_count++;
+// 			sensor_handler_state.motor_fault_code = motor_health_feedback.fault_code;
+// 		}
+
+// 		// update timestamp
+// 		ctx->last_motor_encoder_timestamp_ms = (motor_feedback.timestamp_ms);
+// 	} else {
+// 		encoder_data->is_new = false;
+// 		sensor_handler_state.motor_encoder_stats.failure_count++;
+// 	}
+
+// 	// success is if at least one of the sensors updated
+// 	if ((!encoder_data->is_new)) {
+// 		return W_FAILURE;
+// 	}
+// 	return W_SUCCESS;
+
+// #endif
+// }
 
 /**
  * @brief Initialize the IMU handler module
@@ -998,8 +1054,8 @@ w_status_t sensor_handler_get_fresh_meas(sensor_handler_ctx_t *ctx,
 	w_status_t movella_status =
 		read_movella_imu(ctx, &(imu_output->mti_meas), &mti_quaternion, current_time_ms);
 	w_status_t ad_status = read_ad_meas(ctx, &(imu_output->ad_meas), current_time_ms);
-	w_status_t motor_status =
-		read_motor_meas(ctx, &(imu_output->motor_encoder_meas), current_time_ms);
+	w_status_t motor_status = W_SUCCESS;
+	//	read_motor_meas(ctx, &(imu_output->motor_encoder_meas), current_time_ms);
 
 	if ((movella_status != W_SUCCESS) && (board_status != W_SUCCESS) && (ad_status != W_SUCCESS) &&
 	    (motor_status != W_SUCCESS)) {
@@ -1085,12 +1141,12 @@ health_status_t sensor_handler_get_status(void) {
 	log_text(0, LOG_LVL_INFO, "SensorHandler", "Log data fail: %lu",
 	         sensor_handler_state.log_data_fail_count);
 
-	if (sensor_handler_state.motor_fault_code != AK45_FAULT_NONE) {
-		log_text(0, LOG_LVL_WARN, "SensorHandler", "Motor fault code: %d",
-		         sensor_handler_state.motor_fault_code);
-	}
+	// if (sensor_handler_state.motor_fault_code != AK45_FAULT_NONE) {
+	// 	log_text(0, LOG_LVL_WARN, "SensorHandler", "Motor fault code: %d",
+	// 	         sensor_handler_state.motor_fault_code);
+	// }
 
-	sensor_handler_state.motor_fault_code = AK45_FAULT_NONE;
+	// sensor_handler_state.motor_fault_code = AK45_FAULT_NONE;
 
 	health_status_t status = {
 		.severity = CANARDS_HEALTH_SEVERITY_HEALTH_OK,

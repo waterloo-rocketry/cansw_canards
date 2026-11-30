@@ -21,8 +21,10 @@
 
 // TODO: remove after motor_handler implemented
 /****************************************************************/
+#if defined(MOTOR_TYPE) && (MOTOR_TYPE == 0)
 #include "common/math/math.h"
 #include "drivers/ak45_driver/ak45_driver.h"
+#endif
 /****************************************************************/
 #include "rocketlib.h"
 
@@ -209,7 +211,10 @@ void fsm_exec(const fsm_input_t *p_fsm_input, const uint32_t timestamp_tenth_ms,
 			}
 
 			// set motor command to zero in non-actuation state
+
+#if defined(MOTOR_TYPE) && (MOTOR_TYPE == 0)
 			ak45_send_position_cmd(0);
+#endif
 
 			break;
 
@@ -242,9 +247,12 @@ void fsm_exec(const fsm_input_t *p_fsm_input, const uint32_t timestamp_tenth_ms,
 
 				// TODO: switch to motor handler once exists
 				/****************************************************************/
+
+#if defined(MOTOR_TYPE) && (MOTOR_TYPE == 0)
 				float32_t motor_angle_deg =
 					(float32_t)(controller_output.canard_command_angle_rad * DEG_PER_RAD);
 				ak45_send_position_cmd(motor_angle_deg);
+#endif
 				/****************************************************************/
 			}
 			break;

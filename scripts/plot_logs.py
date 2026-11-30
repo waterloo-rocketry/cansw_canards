@@ -19,7 +19,7 @@ def load_from_wide_csv(csv_path: Path) -> dict[str, pd.DataFrame]:
     if "timestamp" not in df.columns:
         raise ValueError("CSV must contain a 'timestamp' column.")
 
-    type_map: dict[str, pd.DataFrame] = {}
+    columns_by_type: dict[str, dict[str, str]] = {}
 
     for col in df.columns:
         if col == "timestamp":
@@ -30,26 +30,19 @@ def load_from_wide_csv(csv_path: Path) -> dict[str, pd.DataFrame]:
         else:
             type_name, field = "misc", col
 
-        sub = df[["timestamp", col]].copy()
-        sub = sub.rename(columns={col: field})
-        sub[field] = _to_numeric(sub[field])
-        sub = sub.dropna(subset=[field])
+        columns_by_type.setdefault(type_name, {})[col] = field
 
-        if sub.empty:
-            continue
-
-        if type_name not in type_map:
-            type_map[type_name] = sub
-        else:
-            type_map[type_name] = pd.merge(
-                type_map[type_name], sub, on="timestamp", how="outer", sort=True
-            )
+    type_map: dict[str, pd.DataFrame] = {}
+    # Each CSV row is one record. Different records can share a timestamp.
+    for type_name, columns in columns_by_type.items():
+        values = df[list(columns)].rename(columns=columns).apply(_to_numeric)
+        values = values.dropna(how="all", axis="columns").dropna(how="all")
+        if not values.empty:
+            values.insert(0, "timestamp", df.loc[values.index, "timestamp"])
+            type_map[type_name] = values.sort_values("timestamp").reset_index(drop=True)
 
     if not type_map:
         raise ValueError("No numeric value columns found in the input CSV.")
-
-    for key in list(type_map.keys()):
-        type_map[key] = type_map[key].sort_values("timestamp").reset_index(drop=True)
 
     return type_map
 
@@ -117,6 +110,7 @@ class ChannelSpec(NamedTuple):
     type_name: str
     field_candidates: tuple[str, ...]
     label: str
+    motor_id: int | None = None
 
 
 class GroupSpec(NamedTuple):
@@ -131,6 +125,9 @@ def _get_channel_series(
         return None, None
 
     df = type_map[channel.type_name]
+    if channel.motor_id is not None:
+        df = df.loc[df["id"] == channel.motor_id]
+
     col = None
     for candidate in channel.field_candidates:
         if candidate in df.columns:
@@ -292,20 +289,35 @@ def _group_specs() -> list[GroupSpec]:
                 ChannelSpec("controller", ("roll_rate_target",), "roll_rate_target"),
             ),
         ),
+    ]
+
+
+def _servo_motor_groups(type_map: dict[str, pd.DataFrame]) -> list[GroupSpec]:
+    df = type_map.get("servo_motor")
+    if df is None:
+        return []
+
+    motor_ids: list[int | None] = []
+    if "id" in df:
+        motor_ids.extend(sorted(int(value) for value in df["id"].dropna().unique()))
+
+    # Older CSVs contain motor measurements without an ID field.
+    if not motor_ids:
+        motor_ids.append(None)
+
+    fields = ("angle", "curr", "volt", "temp")
+    return [
         GroupSpec(
-            "Servo Motor",
-            (
-                ChannelSpec("servo_motor", ("angle",), "angle"),
-                ChannelSpec("servo_motor", ("curr",), "curr"),
-                ChannelSpec("servo_motor", ("temp",), "temp"),
-            ),
-        ),
+            "Servo Motor" if motor_id is None else f"Servo Motor {motor_id}",
+            tuple(ChannelSpec("servo_motor", (field,), field, motor_id) for field in fields),
+        )
+        for motor_id in motor_ids
     ]
 
 
 def _available_groups(type_map: dict[str, pd.DataFrame]) -> list[GroupSpec]:
     available: list[GroupSpec] = []
-    for group in _group_specs():
+    for group in _group_specs() + _servo_motor_groups(type_map):
         has_data = False
         for channel in group.channels:
             x, y = _get_channel_series(type_map, channel)

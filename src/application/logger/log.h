@@ -8,6 +8,7 @@
 #include "application/sensor_handler/sensor_handler.h"
 #include "common/gnc/gnc_types.h"
 #include "drivers/altimu-10/altimu-10.h"
+#include "drivers/hbl3850/hbl3850_driver.h"
 #include "stm32h7xx_hal.h"
 
 /**
@@ -207,8 +208,10 @@ typedef union __attribute__((packed)) {
 
 	// LOG_TYPE_SERVO_MOTOR:
 	struct __attribute__((packed)) {
+		uint32_t motor_id;
 		float motor_angle; // deg
 		float motor_current; // A
+		float motor_voltage; // V
 		float motor_temperature; // C
 	} servo_motor;
 

@@ -1,3 +1,4 @@
+#if defined(MOTOR_TYPE) && (MOTOR_TYPE == 0)
 #include <inttypes.h>
 #include <string.h>
 
@@ -831,3 +832,6 @@ w_status_t ak45_hard_stop_calibrate(const ak45_calibration_config_t *config) {
 	ak45_health.hard_stop_cal_failed = false;
 	return W_SUCCESS;
 }
+#elif !defined(MOTOR_TYPE)
+#warning "REQUIRE A MOTOR_TYPE defined"
+#endif

@@ -20,7 +20,12 @@
 #include "drivers/ad_breakout_board/ADXL380.h"
 #include "drivers/ad_breakout_board/ADXRS649.h"
 #include "drivers/adc/adc.h"
+
+#if defined(MOTOR_TYPE) && (MOTOR_TYPE == 0)
 #include "drivers/ak45_driver/ak45_driver.h"
+#elif defined(MOTOR_TYPE) && (MOTOR_TYPE == 1)
+#include "drivers/hbl3850/hbl3850_driver.h"
+#endif
 #include "drivers/altimu-10/altimu-10.h"
 #include "drivers/gpio/gpio.h"
 #include "drivers/i2c/i2c.h"
@@ -51,7 +56,13 @@ static const get_module_status_t module_get_status_fns[CANARDS_MODULE_ID_ENUM_MA
 	[CANARDS_MODULE_ID_ADC] = adc_get_status,
 	[CANARDS_MODULE_ID_ADXL380] = adxl380_get_status,
 	[CANARDS_MODULE_ID_ADXRS649] = adxrs649_get_status,
+
+#if defined(MOTOR_TYPE) && (MOTOR_TYPE == 0)
 	[CANARDS_MODULE_ID_AK45] = ak45_get_status,
+#elif defined(MOTOR_TYPE) && (MOTOR_TYPE == 1)
+	[CANARDS_MODULE_ID_AK45] = hbl3850_get_status, // TODO: edit the module ID for motor in general
+#endif
+
 	[CANARDS_MODULE_ID_CAN_HANDLER] = can_handler_get_status,
 	[CANARDS_MODULE_ID_CONTROLLER] = controller_get_status,
 	[CANARDS_MODULE_ID_FLIGHT_PHASE] = flight_phase_get_status,
