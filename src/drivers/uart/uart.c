@@ -6,14 +6,16 @@
 #include "drivers/uart/uart.h"
 #include "FreeRTOS.h"
 #include "application/logger/log.h"
+#include "common/system_common.h"
 #include "queue.h"
 #include "semphr.h"
 #include "stm32h7xx_hal.h"
 #include <stdint.h>
 #include <string.h>
+
 /* Static buffer pool for all channels */
-static uint8_t s_buffer_pool[UART_CHANNEL_COUNT][UART_MAX_LEN * UART_NUM_RX_BUFFERS]
-	__attribute__((section(".ramd1_bss")));
+static uint8_t s_buffer_pool[UART_CHANNEL_COUNT]
+							[UART_MAX_LEN * UART_NUM_RX_BUFFERS] PERIPHERAL_ACCESSIBLE_MEMORY_BSS;
 
 static uint16_t MAX_UART_ATTEMPTS = 5;
 

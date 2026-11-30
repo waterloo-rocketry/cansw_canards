@@ -8,6 +8,7 @@
 #include "task.h"
 
 #include "application/logger/log.h"
+#include "common/system_common.h"
 #include "drivers/i2c/i2c.h"
 #include "drivers/iis2mdc/IIS2MDC.h"
 #include "drivers/timer/timer.h"
@@ -87,7 +88,7 @@ typedef struct {
 	bool valid; // true once at least one sample has been cached
 } iis2mdc_cache_t;
 
-static iis2mdc_cache_t iis2mdc_cache __attribute__((section(".sram4"))) = {0};
+static iis2mdc_cache_t iis2mdc_cache RAMD3_ACCESSIBLE_MEMORY = {0};
 
 /* Enum for the state of the driver.
  * UNINIT: before init runs, or after a failed init

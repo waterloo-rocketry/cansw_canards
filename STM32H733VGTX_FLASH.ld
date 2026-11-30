@@ -71,7 +71,13 @@ SECTIONS
     _sitcm_text = .;        /* define a global symbols at start of FLASH only code */
     . = ALIGN(4);
 
-    /* fsm */
+    /* ITCM Allocation Strategy: Put high frequency use code in ITCM */
+    /* - Put all FSM related high frequency instruction in ITCM */
+    /* - closedrocket */
+    /* - High access frequency HAL modules */
+    /* - FreeRTOS */
+
+    /* FSM Related Modules */
     *fsm.o(.text .text* .glue_7 .glue_7t .eh_frame)
     KEEP (*fsm.o(.init))
     KEEP (*fsm.o(.fini))
@@ -93,8 +99,7 @@ SECTIONS
     KEEP (*navigator.o(.init))
     KEEP (*navigator.o(.fini))
 
-
-    /* closedrocket */
+    /* CLOSEDROCKET */
     */closedrocket/*(.text)           /* .text sections (FLASH only code) */
     */closedrocket/*(.text*)          /* .text* sections (FLASH only code) */
     */closedrocket/*(.glue_7)         /* glue arm to thumb FLASH only code */
@@ -104,7 +109,7 @@ SECTIONS
     KEEP (*/closedrocket/*(.init))
     KEEP (*/closedrocket/*(.fini))
 
-    /* HAL Drivers */
+    /* HAL DRIVERS */
     *stm32h7xx_hal_i2c.o(.text .text* .glue_7 .glue_7t .eh_frame)
     KEEP (*stm32h7xx_hal_i2c.o(.init))
     KEEP (*stm32h7xx_hal_i2c.o(.fini))
@@ -138,10 +143,10 @@ SECTIONS
     _sramd1_data = .;        /* create a global symbol at data start */
     
 
-    /* collect anything put into this region */
+    /* Collect anything specificly said to be allocated in RAMD1 */
     *(.ramd1_data)
 
-    /* CubeMX Source Special Cases */
+    /* CubeMX Source Special Case data that may need to accessed by perpherials */
     *sdmmc.o(.data .data* .RamFunc .RamFunc*)
 
     . = ALIGN(4);
@@ -156,10 +161,10 @@ SECTIONS
     _sramd1_bss = .;         /* define a global symbol at bss start */
     __ramd1_bss_start__ = _sramd1_bss;
 
-    /* collect anything put into this region */
+    /* Collect anything specificly said to be allocated in RAMD1 */
     *(.ramd1_bss)
 
-    /* CubeMX Source Special Cases */
+    /* CubeMX Source Special Case data that may need to accessed by perpherials */
     *sdmmc.o(.bss .bss* COMMON)
 
     . = ALIGN(4);
