@@ -126,8 +126,7 @@ w_status_t hbl3850_get_health(hbl3850_motor_id_t motor_id, hbl3850_health_t *hea
  * Steps: ramp to 0 at 1 deg/s, ramp to -20 then +20 at 1 deg/s, wait 10 s, jump to 0 and wait 10 s,
  * step 0, +/-1 ... +/-10 every 0.5 s, wait 10 s, then step -20, -10, 10, 20, 10, 0, -10, -20, 20
  * every 0.5 s. Commands are resent every 20 ms, so waits don't trip the servo's command-lost
- * failsafe. Each command and encoder reading is logged. Nothing else may command the motor while
- * this runs.
+ * failsafe. Nothing else may command the motor while this runs.
  * @param[in] motor_id Which motor (HBL3850_MOTOR_1..HBL3850_MOTOR_4)
  * @return W_SUCCESS, W_INVALID_PARAM if motor_id is invalid or not configured, or W_FAILURE if the
  * driver isn't initialized, the start angle or time couldn't be read, or any command failed
