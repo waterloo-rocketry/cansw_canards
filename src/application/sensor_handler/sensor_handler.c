@@ -1006,6 +1006,7 @@ w_status_t sensor_handler_init(void) {
 
 		// --- IMU max rate accel ---
 		// TODO: consider adding STATE_RECOVERY
+    // TODO: remove idle state from list
 		{"Sensor Max Rate", max_rate_accel_log, STATE_IDLE, 1000 / 1000},
 		{"Sensor Max Rate", max_rate_accel_log, STATE_PAD_NAV, 1000 / 1000},
 		{"Sensor Max Rate", max_rate_accel_log, STATE_BOOST, 1000 / 1000},
