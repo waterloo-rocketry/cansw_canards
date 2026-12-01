@@ -261,7 +261,7 @@ w_status_t sgps_can_init(void) {
  * @param[out] timestamp_ms outputs the timestamp of when we first recived the message over CAN
  * @return status of the operation
  */
-w_status_t can_get_IIS2MDC(vector3d_t *mag_data, uint32_t *timestamp_ms) {
+w_status_t sgps_can_get_IIS2MDC(vector3d_t *mag_data, uint32_t *timestamp_ms) {
 	if ((NULL == mag_data) || (NULL == timestamp_ms)) {
 		return W_FAILURE;
 	}
@@ -285,7 +285,7 @@ w_status_t can_get_IIS2MDC(vector3d_t *mag_data, uint32_t *timestamp_ms) {
  * the board that this function is running off
  * @return status of the operation
  */
-w_status_t can_get_gps_utc_time(gps_utc_time_t *utc_time_data, uint32_t *timestamp_ms) {
+w_status_t sgps_can_get_gps_utc_time(gps_utc_time_t *utc_time_data, uint32_t *timestamp_ms) {
 	if ((NULL == utc_time_data) || (NULL == timestamp_ms)) {
 		return W_FAILURE;
 	}
@@ -308,7 +308,7 @@ w_status_t can_get_gps_utc_time(gps_utc_time_t *utc_time_data, uint32_t *timesta
  * @param[out] timestamp_ms outputs the timestamp of when we first recived the message over CAN
  * @return status of the operation
  */
-w_status_t can_get_gps_latitude(gps_latitude_data_t *latitude, uint32_t *timestamp_ms) {
+w_status_t sgps_can_get_gps_latitude(gps_latitude_data_t *latitude, uint32_t *timestamp_ms) {
 	if (!gps_lat_is_valid) {
 		return W_FAILURE;
 	}
@@ -331,7 +331,7 @@ w_status_t can_get_gps_latitude(gps_latitude_data_t *latitude, uint32_t *timesta
  * @param[out] timestamp_ms outputs the timestamp of when we first recived the message over CAN
  * @return status of the operation
  */
-w_status_t can_get_gps_longitude(gps_longitude_data_t *longitude, uint32_t *timestamp_ms) {
+w_status_t sgps_can_get_gps_longitude(gps_longitude_data_t *longitude, uint32_t *timestamp_ms) {
 	if (!gps_lon_is_valid) {
 		return W_NO_DATA;
 	}
@@ -356,7 +356,8 @@ w_status_t can_get_gps_longitude(gps_longitude_data_t *longitude, uint32_t *time
  * @note there is lacking documentation on the daltitude data
  * @return status of the operation
  */
-w_status_t can_get_gps_altitude(uint32_t *altitude, uint8_t *daltitude, uint32_t *timestamp_ms) {
+w_status_t sgps_can_get_gps_altitude(uint32_t *altitude, uint8_t *daltitude,
+                                     uint32_t *timestamp_ms) {
 	if (!gps_altitude_is_valid) {
 		return W_NO_DATA;
 	}
@@ -378,7 +379,7 @@ w_status_t can_get_gps_altitude(uint32_t *altitude, uint8_t *daltitude, uint32_t
  * @param[out] timestamp_ms outputs the timestamp of when we first recived the message over CAN
  * @return status of the operation
  */
-w_status_t can_get_gps_info(uint8_t *num_sat, uint8_t *quality, uint32_t *timestamp_ms) {
+w_status_t sgps_can_get_gps_info(uint8_t *num_sat, uint8_t *quality, uint32_t *timestamp_ms) {
 	if (!gps_info_is_valid) {
 		return W_NO_DATA;
 	}
@@ -400,8 +401,8 @@ w_status_t can_get_gps_info(uint8_t *num_sat, uint8_t *quality, uint32_t *timest
  * @param[out] timestamp_ms outputs the timestamp of when we first recived the message over CAN
  * @return status of the operation
  */
-w_status_t can_get_ms5611(float32_t *baro_pressure_pa, float32_t *baro_temp_deg,
-                          uint32_t *timestamp_ms) {
+w_status_t sgps_can_get_ms5611(float32_t *baro_pressure_pa, float32_t *baro_temp_deg,
+                               uint32_t *timestamp_ms) {
 	if (!baro_ms5611_is_valid) {
 		return W_NO_DATA;
 	}
