@@ -17,7 +17,7 @@ typedef struct {
 
 /**
  * @brief Searches for the last unwritten, uncorrupted chunk to write to.
- *
+ *z
  * @param p_sd_handle Pointer to the HAL handle for tasks and DMA operations.
  *
  * @implements FIRM-LLR-LFO-009, FIRM-LLR-LFO-010, FIRM-LLR-LFO-011, FIRM-LLR-LFO-012,

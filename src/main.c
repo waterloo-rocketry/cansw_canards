@@ -288,7 +288,6 @@ void MPU_Config(void) {
 #else
 	MPU_InitStruct.Size = MPU_REGION_SIZE_1MB;
 #endif
-	MPU_InitStruct.Size = MPU_REGION_SIZE_1MB;
 	MPU_InitStruct.SubRegionDisable = 0x0;
 	MPU_InitStruct.TypeExtField = MPU_TEX_LEVEL1;
 	MPU_InitStruct.AccessPermission = MPU_REGION_PRIV_RO;
