@@ -22,36 +22,56 @@ typedef struct {
 	uint8_t daltitude;
 } gps_altitude_t;
 
-static vector3d_t IIS2MDC_MAG_buffer;
-static uint32_t IIS2MDC_MAG_timestamp;
-static bool IIS2MDC_is_valid = false;
+typedef struct {
+	vector3d_t buffer;
+	uint32_t timestamp;
+	bool is_valid;
+}IIS2MDC_MAG_data_t;
 
-static gps_utc_time_t gps_utc_time_buffer;
-static uint32_t gps_utc_time_timestamp;
-static bool gps_utc_time_is_valid = false;
+typedef struct {
+	gps_utc_time_t buffer;
+	uint32_t timestamp;
+	bool is_valid;
+}gps_utc_time_data_t;
 
-static gps_altitude_t gps_altitude_buffer;
-static uint32_t gps_altitude_timestamp;
-static bool gps_altitude_is_valid = false;
+typedef struct {
+	gps_latitude_data_t buffer;
+	uint32_t timestamp;
+	bool is_valid;
+}gps_lat_data_t;
 
-static gps_latitude_data_t gps_lat_buffer;
-static uint32_t gps_lat_timestamp;
-static bool gps_lat_is_valid = false;
+typedef struct {
+	gps_longitude_data_t buffer;
+	uint32_t timestamp;
+	bool is_valid;
+}gps_lon_data_t;
 
-static gps_longitude_data_t gps_lon_buffer;
-static uint32_t gps_lon_timestamp;
-static bool gps_lon_is_valid = false;
+typedef struct {
+	gps_info_t buffer;
+	uint32_t timestamp;
+	bool is_valid;
+}gps_info_data_t;
 
-static gps_info_t gps_info_buffer;
-static uint32_t gps_info_timestamp;
-static bool gps_info_is_valid = false;
+typedef struct {
+	gps_altitude_t buffer;
+	uint32_t timestamp;
+	bool is_valid;
+}gps_altitude_data_t;
 
-static baro_ms5611_t baro_ms5611_buffer;
-static uint32_t baro_ms5611_timestamp;
-static bool baro_ms5611_is_valid = false;
+typedef struct {
+	baro_ms5611_t buffer;
+	uint32_t timestamp;
+	bool is_valid;
+}baro_ms5611_data_t;
 
-// may need bools to keep track if buffer has actual data to prevent getter from reading before we
-// write the first value
+IIS2MDC_MAG_data_t IIS2MDC_MAG_data = {0};
+gps_utc_time_data_t gps_utc_time_data = {0};
+gps_lat_data_t gps_lat_data = {0};
+gps_lon_data_t gps_lon_data = {0};
+gps_altitude_data_t gps_altitude_data = {0};
+gps_info_data_t gps_info_data = {0};
+baro_ms5611_data_t baro_ms5611_data = {0};
+
 
 /**
  * @brief callback function for the IIS2MDC mag sensor; raised when corresponding can message is
@@ -69,24 +89,24 @@ static w_status_t IIS2MDC_MAG_callback(const can_msg_t *msg) {
 		return W_FAILURE;
 	}
 	if (sensor_id == DEM_3D_SENSOR_CANARD_IIS2MDC_MAG) {
-		if (W_SUCCESS != timer_get_ms(&IIS2MDC_MAG_timestamp)) {
+		if (W_SUCCESS != timer_get_ms(&IIS2MDC_MAG_data.timestamp)) {
 			return W_FAILURE;
 		}
 		taskENTER_CRITICAL();
-		IIS2MDC_MAG_buffer.x =
+		IIS2MDC_MAG_data.buffer.x =
 			(float64_t)((x - TELEMETRY_INT16_OFFSET)) / can_scale_factor[SCALE_BOARD_MAG].scale;
-		IIS2MDC_MAG_buffer.y =
+		IIS2MDC_MAG_data.buffer.y =
 			(float64_t)((y - TELEMETRY_INT16_OFFSET)) / can_scale_factor[SCALE_BOARD_MAG].scale;
-		IIS2MDC_MAG_buffer.z =
+		IIS2MDC_MAG_data.buffer.z =
 			(float64_t)((z - TELEMETRY_INT16_OFFSET)) / can_scale_factor[SCALE_BOARD_MAG].scale;
 		taskEXIT_CRITICAL();
-		IIS2MDC_is_valid = true;
+		IIS2MDC_MAG_data.is_valid = true;
 	}
 	return W_SUCCESS;
 }
 
 /**
- * @brief callback function for the gps timesstamp can message and writes message to buffer.
+ * @brief callback function for the gps timestamp can message and writes message to buffer.
  * @param msg incoming can message
  * @return status of the operation
  */
@@ -98,16 +118,16 @@ static w_status_t GPS_UTC_TIME_callback(const can_msg_t *msg) {
 	if (get_gps_time(msg, &utc_hours, &utc_minutes, &utc_seconds, &utc_dseconds) != W_SUCCESS) {
 		return W_FAILURE;
 	}
-	if (W_SUCCESS != timer_get_ms(&gps_utc_time_timestamp)) {
+	if (W_SUCCESS != timer_get_ms(&gps_utc_time_data.timestamp)) {
 		return W_FAILURE;
 	}
 	taskENTER_CRITICAL();
-	gps_utc_time_buffer.utc_hours = utc_hours;
-	gps_utc_time_buffer.utc_minutes = utc_minutes;
-	gps_utc_time_buffer.utc_seconds = utc_seconds;
-	gps_utc_time_buffer.utc_dseconds = utc_dseconds;
+	gps_utc_time_data.buffer.utc_hours = utc_hours;
+	gps_utc_time_data.buffer.utc_minutes = utc_minutes;
+	gps_utc_time_data.buffer.utc_seconds = utc_seconds;
+	gps_utc_time_data.buffer.utc_dseconds = utc_dseconds;
 	taskEXIT_CRITICAL();
-	gps_utc_time_is_valid = true;
+	gps_utc_time_data.is_valid = true;
 	return W_SUCCESS;
 }
 
@@ -122,15 +142,15 @@ static w_status_t GPS_ALTITUDE_callback(const can_msg_t *msg) {
 	if (get_gps_alt(msg, &altitude, &daltitude) != W_SUCCESS) {
 		return W_FAILURE;
 	}
-	if (W_SUCCESS != timer_get_ms(&gps_altitude_timestamp)) {
+	if (W_SUCCESS != timer_get_ms(&gps_altitude_data.timestamp)) {
 		return W_FAILURE;
 	}
 	taskENTER_CRITICAL();
-	gps_altitude_buffer.altitude = altitude;
-	gps_altitude_buffer.daltitude = daltitude;
+	gps_altitude_data.buffer.altitude = altitude;
+	gps_altitude_data.buffer.daltitude = daltitude;
 	taskEXIT_CRITICAL();
 
-	gps_altitude_is_valid = true;
+	gps_altitude_data.is_valid = true;
 	return W_SUCCESS;
 }
 
@@ -142,21 +162,21 @@ static w_status_t GPS_ALTITUDE_callback(const can_msg_t *msg) {
 static w_status_t GPS_LATITUDE_callback(const can_msg_t *msg) {
 	uint8_t lat_degrees = 0;
 	uint8_t lat_minutes = 0;
-	uint16_t lat_dminutes_h = 0;
+	uint16_t lat_dminutes = 0;
 	uint8_t lat_dir = 0;
-	if (get_gps_lat(msg, &lat_degrees, &lat_minutes, &lat_dminutes_h, &lat_dir) != W_SUCCESS) {
+	if (get_gps_lat(msg, &lat_degrees, &lat_minutes, &lat_dminutes, &lat_dir) != W_SUCCESS) {
 		return W_FAILURE;
 	}
-	if (W_SUCCESS != timer_get_ms(&gps_lat_timestamp)) {
+	if (W_SUCCESS != timer_get_ms(&gps_lat_data.timestamp)) {
 		return W_FAILURE;
 	}
 	taskENTER_CRITICAL();
-	gps_lat_buffer.degrees = lat_degrees;
-	gps_lat_buffer.minutes = lat_minutes;
-	gps_lat_buffer.dminutes_h = lat_dminutes_h;
-	gps_lat_buffer.dir = lat_dir;
+	gps_lat_data.buffer.degrees = lat_degrees;
+	gps_lat_data.buffer.minutes = lat_minutes;
+	gps_lat_data.buffer.dminutes = lat_dminutes;
+	gps_lat_data.buffer.dir = lat_dir;
 	taskEXIT_CRITICAL();
-	gps_lat_is_valid = true;
+	gps_lat_data.is_valid = true;
 	return W_SUCCESS;
 }
 
@@ -168,21 +188,21 @@ static w_status_t GPS_LATITUDE_callback(const can_msg_t *msg) {
 static w_status_t GPS_LONGITUDE_callback(const can_msg_t *msg) {
 	uint8_t lon_degrees = 0;
 	uint8_t lon_minutes = 0;
-	uint16_t lon_dminutes_h = 0;
+	uint16_t lon_dminutes = 0;
 	uint8_t lon_dir = 0;
-	if (get_gps_lon(msg, &lon_degrees, &lon_minutes, &lon_dminutes_h, &lon_dir) != W_SUCCESS) {
+	if (get_gps_lon(msg, &lon_degrees, &lon_minutes, &lon_dminutes, &lon_dir) != W_SUCCESS) {
 		return W_FAILURE;
 	}
-	if (W_SUCCESS != timer_get_ms(&gps_lon_timestamp)) {
+	if (W_SUCCESS != timer_get_ms(&gps_lon_data.timestamp)) {
 		return W_FAILURE;
 	}
 	taskENTER_CRITICAL();
-	gps_lon_buffer.degrees = lon_degrees;
-	gps_lon_buffer.minutes = lon_minutes;
-	gps_lon_buffer.dminutes_h = lon_dminutes_h;
-	gps_lon_buffer.dir = lon_dir;
+	gps_lon_data.buffer.degrees = lon_degrees;
+	gps_lon_data.buffer.minutes = lon_minutes;
+	gps_lon_data.buffer.dminutes = lon_dminutes;
+	gps_lon_data.buffer.dir = lon_dir;
 	taskEXIT_CRITICAL();
-	gps_lon_is_valid = true;
+	gps_lon_data.is_valid = true;
 	return W_SUCCESS;
 }
 
@@ -198,14 +218,14 @@ static w_status_t GPS_INFO_callback(const can_msg_t *msg) {
 	if (get_gps_info(msg, &num_sat, &quality) != W_SUCCESS) {
 		return W_FAILURE;
 	}
-	if (W_SUCCESS != timer_get_ms(&gps_info_timestamp)) {
+	if (W_SUCCESS != timer_get_ms(&gps_info_data.timestamp)) {
 		return W_FAILURE;
 	}
 	taskENTER_CRITICAL();
-	gps_info_buffer.num_sat = num_sat;
-	gps_info_buffer.quality = quality;
+	gps_info_data.buffer.num_sat = num_sat;
+	gps_info_data.buffer.quality = quality;
 	taskEXIT_CRITICAL();
-	gps_info_is_valid = true;
+	gps_info_data.is_valid = true;
 	return W_SUCCESS;
 }
 
@@ -224,14 +244,14 @@ static w_status_t MS5611_BARO_callback(const can_msg_t *msg) {
 		return W_FAILURE;
 	}
 	if (DEM_2D_SENSOR_CANARD_MS5611_BARO_TEMP == sensor_id) {
-		if (W_SUCCESS != timer_get_ms(&baro_ms5611_timestamp)) {
+		if (W_SUCCESS != timer_get_ms(&baro_ms5611_data.timestamp)) {
 			return W_FAILURE;
 		}
 		taskENTER_CRITICAL();
-		baro_ms5611_buffer.baro_pressure_pa = (float32_t)baro_pressure_pa;
-		baro_ms5611_buffer.baro_temp_deg = (float32_t)baro_temp_deg;
+		baro_ms5611_data.buffer.baro_pressure_pa = (float32_t)baro_pressure_pa;
+		baro_ms5611_data.buffer.baro_temp_deg = (float32_t)baro_temp_deg;
 		taskEXIT_CRITICAL();
-		baro_ms5611_is_valid = true;
+		baro_ms5611_data.is_valid = true;
 	}
 	return W_SUCCESS;
 }
@@ -265,14 +285,14 @@ w_status_t sgps_can_get_IIS2MDC(vector3d_t *mag_data, uint32_t *timestamp_ms) {
 	if ((NULL == mag_data) || (NULL == timestamp_ms)) {
 		return W_FAILURE;
 	}
-	if (!IIS2MDC_is_valid) {
+	if (!IIS2MDC_MAG_data.is_valid) {
 		return W_NO_DATA;
 	}
 	taskENTER_CRITICAL();
-	mag_data->x = IIS2MDC_MAG_buffer.x;
-	mag_data->y = IIS2MDC_MAG_buffer.y;
-	mag_data->z = IIS2MDC_MAG_buffer.z;
-	*timestamp_ms = IIS2MDC_MAG_timestamp;
+	mag_data->x = IIS2MDC_MAG_data.buffer.x;
+	mag_data->y = IIS2MDC_MAG_data.buffer.y;
+	mag_data->z = IIS2MDC_MAG_data.buffer.z;
+	*timestamp_ms = IIS2MDC_MAG_data.timestamp;
 	taskEXIT_CRITICAL();
 	return W_SUCCESS;
 }
@@ -289,15 +309,15 @@ w_status_t sgps_can_get_gps_utc_time(gps_utc_time_t *utc_time_data, uint32_t *ti
 	if ((NULL == utc_time_data) || (NULL == timestamp_ms)) {
 		return W_FAILURE;
 	}
-	if (!gps_utc_time_is_valid) {
+	if (!gps_utc_time_data.is_valid) {
 		return W_NO_DATA;
 	}
 	taskENTER_CRITICAL();
-	utc_time_data->utc_hours = gps_utc_time_buffer.utc_hours;
-	utc_time_data->utc_minutes = gps_utc_time_buffer.utc_minutes;
-	utc_time_data->utc_seconds = gps_utc_time_buffer.utc_seconds;
-	utc_time_data->utc_dseconds = gps_utc_time_buffer.utc_dseconds;
-	*timestamp_ms = gps_utc_time_timestamp;
+	utc_time_data->utc_hours = gps_utc_time_data.buffer.utc_hours;
+	utc_time_data->utc_minutes = gps_utc_time_data.buffer.utc_minutes;
+	utc_time_data->utc_seconds = gps_utc_time_data.buffer.utc_seconds;
+	utc_time_data->utc_dseconds = gps_utc_time_data.buffer.utc_dseconds;
+	*timestamp_ms = gps_utc_time_data.timestamp;
 	taskEXIT_CRITICAL();
 	return W_SUCCESS;
 }
@@ -309,18 +329,18 @@ w_status_t sgps_can_get_gps_utc_time(gps_utc_time_t *utc_time_data, uint32_t *ti
  * @return status of the operation
  */
 w_status_t sgps_can_get_gps_latitude(gps_latitude_data_t *latitude, uint32_t *timestamp_ms) {
-	if (!gps_lat_is_valid) {
+	if (!gps_lat_data.is_valid) {
 		return W_FAILURE;
 	}
 	if ((NULL == latitude) || (NULL == timestamp_ms)) {
 		return W_NO_DATA;
 	}
 	taskENTER_CRITICAL();
-	latitude->degrees = gps_lat_buffer.degrees;
-	latitude->minutes = gps_lat_buffer.minutes;
-	latitude->dminutes_h = gps_lat_buffer.dminutes_h;
-	latitude->dir = gps_lat_buffer.dir;
-	*timestamp_ms = gps_lat_timestamp;
+	latitude->degrees = gps_lat_data.buffer.degrees;
+	latitude->minutes = gps_lat_data.buffer.minutes;
+	latitude->dminutes = gps_lat_data.buffer.dminutes;
+	latitude->dir = gps_lat_data.buffer.dir;
+	*timestamp_ms = gps_lat_data.timestamp;
 	taskEXIT_CRITICAL();
 	return W_SUCCESS;
 }
@@ -332,18 +352,18 @@ w_status_t sgps_can_get_gps_latitude(gps_latitude_data_t *latitude, uint32_t *ti
  * @return status of the operation
  */
 w_status_t sgps_can_get_gps_longitude(gps_longitude_data_t *longitude, uint32_t *timestamp_ms) {
-	if (!gps_lon_is_valid) {
+	if (!gps_lon_data.is_valid) {
 		return W_NO_DATA;
 	}
 	if ((NULL == longitude) || (NULL == timestamp_ms)) {
 		return W_FAILURE;
 	}
 	taskENTER_CRITICAL();
-	longitude->degrees = gps_lon_buffer.degrees;
-	longitude->minutes = gps_lon_buffer.minutes;
-	longitude->dminutes_h = gps_lon_buffer.dminutes_h;
-	longitude->dir = gps_lon_buffer.dir;
-	*timestamp_ms = gps_lon_timestamp;
+	longitude->degrees = gps_lon_data.buffer.degrees;
+	longitude->minutes = gps_lon_data.buffer.minutes;
+	longitude->dminutes = gps_lon_data.buffer.dminutes;
+	longitude->dir = gps_lon_data.buffer.dir;
+	*timestamp_ms = gps_lon_data.timestamp;
 	taskEXIT_CRITICAL();
 	return W_SUCCESS;
 }
@@ -358,16 +378,16 @@ w_status_t sgps_can_get_gps_longitude(gps_longitude_data_t *longitude, uint32_t 
  */
 w_status_t sgps_can_get_gps_altitude(uint32_t *altitude, uint8_t *daltitude,
                                      uint32_t *timestamp_ms) {
-	if (!gps_altitude_is_valid) {
+	if (!gps_altitude_data.is_valid) {
 		return W_NO_DATA;
 	}
 	if ((NULL == altitude) || (NULL == daltitude) || (NULL == timestamp_ms)) {
 		return W_FAILURE;
 	}
 	taskENTER_CRITICAL();
-	*altitude = gps_altitude_buffer.altitude;
-	*daltitude = gps_altitude_buffer.daltitude;
-	*timestamp_ms = gps_altitude_timestamp;
+	*altitude = gps_altitude_data.buffer.altitude;
+	*daltitude = gps_altitude_data.buffer.daltitude;
+	*timestamp_ms = gps_altitude_data.timestamp;
 	taskEXIT_CRITICAL();
 	return W_SUCCESS;
 }
@@ -380,16 +400,16 @@ w_status_t sgps_can_get_gps_altitude(uint32_t *altitude, uint8_t *daltitude,
  * @return status of the operation
  */
 w_status_t sgps_can_get_gps_info(uint8_t *num_sat, uint8_t *quality, uint32_t *timestamp_ms) {
-	if (!gps_info_is_valid) {
+	if (!gps_info_data.is_valid) {
 		return W_NO_DATA;
 	}
 	if ((NULL == num_sat) || (NULL == quality) || (NULL == timestamp_ms)) {
 		return W_FAILURE;
 	}
 	taskENTER_CRITICAL();
-	*num_sat = gps_info_buffer.num_sat;
-	*quality = gps_info_buffer.quality;
-	*timestamp_ms = gps_info_timestamp;
+	*num_sat = gps_info_data.buffer.num_sat;
+	*quality = gps_info_data.buffer.quality;
+	*timestamp_ms = gps_info_data.timestamp;
 	taskEXIT_CRITICAL();
 	return W_SUCCESS;
 }
@@ -403,16 +423,16 @@ w_status_t sgps_can_get_gps_info(uint8_t *num_sat, uint8_t *quality, uint32_t *t
  */
 w_status_t sgps_can_get_ms5611(float32_t *baro_pressure_pa, float32_t *baro_temp_deg,
                                uint32_t *timestamp_ms) {
-	if (!baro_ms5611_is_valid) {
+	if (!baro_ms5611_data.is_valid) {
 		return W_NO_DATA;
 	}
 	if ((NULL == baro_pressure_pa) || (NULL == baro_temp_deg) || (NULL == timestamp_ms)) {
 		return W_FAILURE;
 	}
 	taskENTER_CRITICAL();
-	*baro_pressure_pa = baro_ms5611_buffer.baro_pressure_pa;
-	*baro_temp_deg = baro_ms5611_buffer.baro_temp_deg;
-	*timestamp_ms = baro_ms5611_timestamp;
+	*baro_pressure_pa = baro_ms5611_data.buffer.baro_pressure_pa;
+	*baro_temp_deg = baro_ms5611_data.buffer.baro_temp_deg;
+	*timestamp_ms = baro_ms5611_data.timestamp;
 	taskEXIT_CRITICAL();
 	return W_SUCCESS;
 }
