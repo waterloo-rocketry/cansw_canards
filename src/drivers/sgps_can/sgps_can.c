@@ -25,7 +25,7 @@ typedef struct {
 typedef struct {
 	vector3d_t buffer;
 	uint32_t timestamp;
-	bool is_valid;  // the is_valid flag is used to indicate if the data exists in the buffer or not.
+	bool is_valid; // the is_valid flag is used to indicate if the data exists in the buffer or not.
 } IIS2MDC_MAG_data_t;
 
 typedef struct {
