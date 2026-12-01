@@ -14,7 +14,7 @@
  * S
  */
 typedef enum {
-	N = 0x4e,
+	N = 0x4E,
 	S = 0x53,
 	E = 0x45,
 	W = 0x57
@@ -27,7 +27,7 @@ typedef enum {
 typedef struct {
 	uint8_t lon_degrees;
 	uint8_t lon_minutes;
-	uint16_t lon_dminutes_h;
+	uint16_t lon_dminutes;
 	gps_direction_t lon_dir;
 } gps_longitude_data_t;
 
@@ -38,7 +38,7 @@ typedef struct {
 typedef struct {
 	uint8_t lat_degrees;
 	uint8_t lat_minutes;
-	uint16_t lat_dminutes_h;
+	uint16_t lat_dminutes;
 	gps_direction_t lat_dir;
 } gps_latitude_data_t;
 
@@ -76,7 +76,7 @@ w_status_t sgps_can_get_IIS2MDC(vector3d_t *mag_data, uint32_t *timestamp_ms);
  * the board that this function is running off
  * @return status of the operation
  */
-w_status_t sgps_can_get_gps_utc_time(gps_utc_time_t *utc_time_data, uint32_t *timestamp_ms);
+w_status_t sgps_can_get_utc_time(gps_utc_time_t *utc_time_data, uint32_t *timestamp_ms);
 
 /**
  * @brief read freshest GPS latitude in the degrees/minutes representation of the CAN message
@@ -84,7 +84,7 @@ w_status_t sgps_can_get_gps_utc_time(gps_utc_time_t *utc_time_data, uint32_t *ti
  * @param[out] timestamp_ms outputs the timestamp of when we first recived the message over CAN
  * @return status of the operation
  */
-w_status_t sgps_can_get_gps_latitude(gps_latitude_data_t *latitude, uint32_t *timestamp_ms);
+w_status_t sgps_can_get_latitude(gps_latitude_data_t *latitude, uint32_t *timestamp_ms);
 
 /**
  * @brief read freshest GPS longitude in the degrees/minutes representation of the CAN message
@@ -92,7 +92,7 @@ w_status_t sgps_can_get_gps_latitude(gps_latitude_data_t *latitude, uint32_t *ti
  * @param[out] timestamp_ms outputs the timestamp of when we first recived the message over CAN
  * @return status of the operation
  */
-w_status_t sgps_can_get_gps_longitude(gps_longitude_data_t *longitude, uint32_t *timestamp_ms);
+w_status_t sgps_can_get_longitude(gps_longitude_data_t *longitude, uint32_t *timestamp_ms);
 
 /**
  * @brief read freshest GPS altitude in the degrees/minutes representation of the CAN message
@@ -102,7 +102,7 @@ w_status_t sgps_can_get_gps_longitude(gps_longitude_data_t *longitude, uint32_t 
  * @note there is lacking documentation on the daltitude data
  * @return status of the operation
  */
-w_status_t sgps_can_get_gps_altitude(uint32_t *altitude, uint8_t *daltitude,
+w_status_t sgps_can_get_altitude(uint32_t *altitude, uint8_t *daltitude,
                                      uint32_t *timestamp_ms);
 
 /**
@@ -112,7 +112,7 @@ w_status_t sgps_can_get_gps_altitude(uint32_t *altitude, uint8_t *daltitude,
  * @param[out] timestamp_ms outputs the timestamp of when we first recived the message over CAN
  * @return status of the operation
  */
-w_status_t sgps_can_get_gps_info(uint8_t *num_sat, uint8_t *quality, uint32_t *timestamp_ms);
+w_status_t sgps_can_get_info(uint8_t *num_sat, uint8_t *quality, uint32_t *timestamp_ms);
 
 /**
  * @brief read freshest barometric pressure and temperature received over CAN
