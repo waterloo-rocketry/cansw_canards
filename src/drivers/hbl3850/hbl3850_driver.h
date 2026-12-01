@@ -102,8 +102,8 @@ w_status_t hbl3850_motor_init(hbl3850_motor_id_t motor_id, uint8_t node_id, uint
 w_status_t hbl3850_driver_init(FDCAN_HandleTypeDef *hfdcan, const uint32_t can_init_timeout_ms);
 
 /**
- * @brief Send position command to motor. Clips position command to +/-60 degrees and converts it to
- * a unitless ArrayCommand value (between -1 and 1).
+ * @brief Send a position command. Apply any startup-zero offset, then clip the resulting angle to
+ * +/-60 degrees and convert it to a unitless ArrayCommand value (between -1 and 1).
  * @param[in] motor_id Which motor (HBL3850_MOTOR_1..HBL3850_MOTOR_4)
  * @param[in] angle_deg Position command in degrees
  * @return W_SUCCESS on success, W_FAILURE on error, W_INVALID_PARAM if motor_id is invalid or not

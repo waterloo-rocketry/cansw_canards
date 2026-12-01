@@ -1,6 +1,7 @@
 #if defined(MOTOR_TYPE) && (MOTOR_TYPE == 1)
 // -DMOTOR_HBL3850 would need to be added to platformio.ini to use HBL3850 motors.
 
+#include <ctype.h>
 #include <math.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -34,6 +35,21 @@
 #define NODE_STATUS_TYPE 341U
 #define TEMPERATURE_STATUS_TYPE 1110U
 #define CIRCUIT_STATUS_TYPE 1091U
+#define PARAM_GETSET_SERVICE_ID 11U
+#define PARAM_GETSET_SIGNATURE 0xa7b622f939d1a4d5ULL
+#define PARAM_GETSET_NAME_MAX_LEN 92U
+#define PARAM_GETSET_INTEGER_TAG 1U
+// Two Value unions can each hold a 128-byte string. The numeric bounds use up to 9 bytes each.
+#define PARAM_GETSET_RESPONSE_MAX_LEN (2U * (2U + 128U) + 2U * 9U + PARAM_GETSET_NAME_MAX_LEN)
+#define PARAM_GETSET_TIMEOUT_MS 1500U
+#define MKS_NEUTRALPOINT_INDEX 2U
+#define MKS_NEUTRALPOINT_UNITS_PER_DEG 10.0F
+#define MKS_NEUTRALPOINT_MIN (-75)
+#define MKS_NEUTRALPOINT_MAX 75
+#define MKS_NEUTRALPOINT_STEP_DEG 0.1F
+#define MOTOR_TEST_ZERO_TOLERANCE_DEG (MKS_NEUTRALPOINT_STEP_DEG / 2.0F)
+#define MOTOR_TEST_STARTUP_DRIFT_TOLERANCE_DEG 0.2F
+#define MOTOR_TEST_MAX_TRIM_WRITES 3U
 
 #define ACTUATOR_STATUS_SIGNATURE 0x5e9bba44faf1ea04ULL
 #define TAIL_START_OF_TRANSFER 0x80U
@@ -52,6 +68,10 @@
 #define DRONECAN_SERVICE_SHIFT 7U
 #define DRONECAN_SERVICE_MASK 0x01U
 #define DRONECAN_SOURCE_NODE_MASK 0x7fU
+#define DRONECAN_SERVICE_ID_SHIFT 16U
+#define DRONECAN_SERVICE_ID_MASK 0xffU
+#define DRONECAN_SERVICE_REQUEST_BIT (1U << 15)
+#define DRONECAN_DESTINATION_NODE_SHIFT 8U
 
 // Frame lengths in bytes, including the tail byte
 #define NODE_STATUS_FRAME_LEN 8U
@@ -96,12 +116,12 @@
 // Motor test procedure (hbl3850_motor_test)
 #define MOTOR_TEST_PERIOD_MS 20U // time between test commands (50 Hz)
 #define MOTOR_TEST_START_DEG 0.0F // start point of the test
-#define MOTOR_TEST_RAMP_DPS 1.0F // speed of the slow ramps
 #define MOTOR_TEST_RAMP_LIMIT_DEG 20.0F // the slow ramps go to -/+ this angle
-#define MOTOR_TEST_HOLD_MS 10000U // each "wait 10 s"
+#define MOTOR_TEST_HOLD_MS 1000U // each "wait 10 s"
 #define MOTOR_TEST_STEP_MS 500U // time between step commands
 #define MOTOR_TEST_ALT_MAX_DEG 10 // alternating steps go 0, +/-1 ... +/-this
 #define MOTOR_TEST_MS_PER_S 1000.0F
+
 
 /**
  * @brief Reassembly buffer for a multi-frame Actuator.Status transfer. Only the RX callback uses
@@ -142,14 +162,42 @@ typedef struct {
 	uint32_t timestamp_ms;
 } hbl3850_encoder_raw_t;
 
+typedef struct {
+	uint8_t payload[PARAM_GETSET_RESPONSE_MAX_LEN];
+	size_t len;
+	uint16_t crc;
+	uint16_t frames;
+	uint16_t sequence_errors;
+	uint8_t transfer_id;
+	bool expect_toggle;
+	bool multi_frame;
+	bool pending;
+	bool complete;
+} hbl3850_param_response_t;
+
+typedef struct {
+	int64_t value;
+	int64_t min_value;
+	int64_t max_value;
+	uint8_t name[PARAM_GETSET_NAME_MAX_LEN];
+	size_t name_len;
+} hbl3850_neutralpoint_t;
+
 /**
  * @brief Per-motor configuration and state. One entry per slot in s_motors.
  */
 typedef struct {
 	uint8_t node_id;
 	uint8_t actuator_id;
+	uint8_t param_getset_transfer_id;
+	hbl3850_param_response_t param_response;
 	hbl3850_encoder_raw_t encoder_raw;
+	uint16_t startup_pos_bits;
 	bool encoder_received;
+	bool startup_pos_received;
+	bool test_trim_written;
+	bool test_zero_ready;
+	float32_t test_zero_offset_deg;
 	hbl3850_health_raw_t health;
 	bool configured;
 	hbl3850_rx_transfer_t status_rx;
@@ -184,6 +232,7 @@ typedef struct {
 	uint32_t init_fdcan_timeout; // a configured motor wasn't heard during init
 	uint32_t timer_get_ms_fails;
 	uint32_t tx_errors; // HAL_FDCAN_AddMessageToTxFifoQ failures
+	volatile uint32_t rx_fifo_lost_events;
 	uint32_t rx_errors; // HAL_FDCAN_GetRxMessage failures or malformed frames
 	uint32_t status_crc_fails; // Actuator.Status transfer CRC mismatches
 	uint32_t status_seq_drops; // out-of-sequence Status frames
@@ -201,13 +250,18 @@ static const uint32_t can_id = ((uint32_t)CMD_PRIORITY << DRONECAN_PRIORITY_SHIF
 static hbl3850_motor_t s_motors[HBL3850_MOTOR_COUNT];
 static hbl3850_driver_health_t s_driver_health = {0};
 
+static w_status_t hbl3850_can_transmit_ext(uint32_t ext_id, const uint8_t *data, uint8_t len);
+
 static uint32_t last_tx_errors = 0;
 static uint32_t last_rx_errors = 0;
 static uint32_t last_crc_fails = 0;
 
 // Final phase of the motor test procedure, each held for MOTOR_TEST_STEP_MS
-static const float32_t MOTOR_TEST_STEP_SEQUENCE_DEG[] = {-20.0F, -10.0F, 10.0F,  20.0F, 10.0F,
-                                                         0.0F,   -10.0F, -20.0F, 20.0F};
+static const float32_t MOTOR_TEST_STEP_SEQUENCE_DEG[] = {5.0F, -5.0F, 10.0F,  -10.0F, 15.0F,
+                                                         -15.0F, 20.0F, -20.0F, 0.0f};
+
+static const float32_t MOTOR_TEST_STEP_SEQUENCE_DEG_2[] = {0.0F, 20.0F, -20.0F, 30.0F, -30.0F,
+                                                         60.0f, -60.0f, 0.0f};
 
 /************************************** TELEM **************************************/
 #define MAX_MOTOR_ENCODER_SD_DELAY 100
@@ -419,6 +473,51 @@ static uint16_t dronecan_transfer_crc(uint64_t signature, const uint8_t *payload
 	return crc;
 }
 
+// Track matching frames until the end-of-transfer bit, including single-frame error replies.
+static void handle_param_getset_response(hbl3850_param_response_t *rx, const uint8_t *data,
+                                        size_t len) {
+	if (!rx->pending || rx->complete || len == 0U || len > CAN_CLASSIC_MAX_LEN) {
+		return;
+	}
+	uint8_t tail = data[len - 1U];
+	if ((tail & TAIL_TRANSFER_ID_MASK) != rx->transfer_id) {
+		return;
+	}
+	++rx->frames;
+	bool start = (tail & TAIL_START_OF_TRANSFER) != 0U;
+	bool end = (tail & TAIL_END_OF_TRANSFER) != 0U;
+	bool toggle = (tail & TAIL_TOGGLE) != 0U;
+	if (start) {
+		rx->len = 0U;
+		if (toggle || (!end && len < 4U)) {
+			++rx->sequence_errors;
+			return;
+		}
+		rx->multi_frame = !end;
+		if (rx->multi_frame) {
+			rx->crc = (uint16_t)(data[0] | (data[1] << 8));
+			rx->expect_toggle = true;
+			data += 2;
+			len -= 2U;
+		}
+	} else if (rx->len == 0U || toggle != rx->expect_toggle || (!end && len == 1U)) {
+		rx->len = 0U;
+		++rx->sequence_errors;
+		return;
+	} else {
+		rx->expect_toggle = !rx->expect_toggle;
+	}
+	size_t chunk_len = len - 1U;
+	if (chunk_len > sizeof(rx->payload) - rx->len) {
+		rx->len = 0U;
+		++rx->sequence_errors;
+		return;
+	}
+	memcpy(rx->payload + rx->len, data, chunk_len);
+	rx->len += chunk_len;
+	rx->complete = end;
+}
+
 /**
  * @brief Stop the FDCAN peripheral
  */
@@ -444,7 +543,8 @@ static void handle_actuator_status(int motor_index, const uint8_t *rx_data, uint
 	bool tail_end = ((tail & TAIL_END_OF_TRANSFER) != 0);
 	bool tail_toggle = ((tail & TAIL_TOGGLE) != 0);
 	uint8_t transfer_id = tail & TAIL_TRANSFER_ID_MASK;
-	hbl3850_rx_transfer_t *rx = &s_motors[motor_index].status_rx;
+	hbl3850_motor_t *motor = &s_motors[motor_index];
+	hbl3850_rx_transfer_t *rx = &motor->status_rx;
 
 	if ((tail_start && !tail_end && !tail_toggle) && (ACTUATOR_STATUS_FRAME1_LEN == len)) {
 		// Frame 1: transfer CRC (bytes 0-1), payload 0-4 (bytes 2-6), tail
@@ -473,17 +573,21 @@ static void handle_actuator_status(int motor_index, const uint8_t *rx_data, uint
 		if (!crc_ok) {
 			// Corrupted or mismatched frames, drop the reading
 			++s_driver_health.status_crc_fails;
-		} else if (rx->payload[0] != s_motors[motor_index].actuator_id) {
+		} else if (rx->payload[0] != motor->actuator_id) {
 			// Reading is for a different actuator, drop it
 			++s_driver_health.rx_errors;
 		} else {
 			// Store raw float16 bits; get_encoder converts them in task context
-			s_motors[motor_index].encoder_raw.pos_bits =
-				(uint16_t)((rx->payload[2] << 8) | rx->payload[1]);
-			s_motors[motor_index].encoder_raw.speed_bits =
-				(uint16_t)((rx->payload[6] << 8) | rx->payload[5]);
-			s_motors[motor_index].encoder_raw.timestamp_ms = now_ms;
-			s_motors[motor_index].encoder_received = true;
+			uint16_t position = (uint16_t)((rx->payload[2] << 8) | rx->payload[1]);
+			motor->encoder_raw.pos_bits = position;
+			motor->encoder_raw.speed_bits = (uint16_t)((rx->payload[6] << 8) | rx->payload[5]);
+			motor->encoder_raw.timestamp_ms = now_ms;
+			motor->encoder_received = true;
+			if (!motor->startup_pos_received &&
+			    (position & FP16_EXPONENT_MASK) != FP16_EXPONENT_MASK) {
+				motor->startup_pos_bits = position;
+				motor->startup_pos_received = true;
+			}
 		}
 	} else {
 		// Out-of-sequence or malformed frame: drop any partial transfer
@@ -598,6 +702,24 @@ static int find_motor_by_node_id(uint8_t node_id) {
 	return -1;
 }
 
+// static w_status_t request_actuator_id(hbl3850_motor_t *motor) {
+// 	uint32_t request_id = (CMD_PRIORITY << DRONECAN_PRIORITY_SHIFT) |
+// 	                      (PARAM_GETSET_SERVICE_ID << DRONECAN_SERVICE_ID_SHIFT) |
+// 	                      DRONECAN_SERVICE_REQUEST_BIT |
+// 	                      ((uint32_t)motor->node_id << DRONECAN_DESTINATION_NODE_SHIFT) |
+// 	                      (1U << DRONECAN_SERVICE_SHIFT) | OUR_NODE_ID;
+// 	// MKS actuatorID is index 0. The 13-bit index and 3-bit Empty value tag are both zero.
+// 	// Tail-array optimization omits the empty name. The HAL reads TX data in 4-byte groups.
+// 	const uint8_t data[4] = {0, 0, TAIL_START_OF_TRANSFER | TAIL_END_OF_TRANSFER |
+// 	                                  motor->param_getset_transfer_id};
+// 	w_status_t status = hbl3850_can_transmit_ext(request_id, data, 3U);
+// 	if (status == W_SUCCESS) {
+// 		motor->param_getset_transfer_id = (motor->param_getset_transfer_id + 1U) &
+// 		                                 TAIL_TRANSFER_ID_MASK;
+// 	}
+// 	return status;
+// }
+
 w_status_t hbl3850_driver_init(FDCAN_HandleTypeDef *hfdcan, const uint32_t can_init_timeout_ms) {
 	if (s_driver_health.is_init) {
 		++s_driver_health.reinit_attempts;
@@ -611,22 +733,23 @@ w_status_t hbl3850_driver_init(FDCAN_HandleTypeDef *hfdcan, const uint32_t can_i
 	}
 
 	g_hfdcan = hfdcan;
-	bool configured_motors = false;
-	for (hbl3850_motor_id_t motor_id = 0; motor_id < HBL3850_MOTOR_COUNT; ++motor_id) {
-		if (s_motors[motor_id].configured) {
-			configured_motors = true;
-		}
-	}
-	if (!configured_motors) {
-		log_text(LOG_WAIT_MS, LOG_LVL_WARN, "hbl3850", "No motors are configured");
-		++s_driver_health.invalid_args;
-		return W_FAILURE;
-	}
+	// bool configured_motors = false;
+	// for (hbl3850_motor_id_t motor_id = 0; motor_id < HBL3850_MOTOR_COUNT; ++motor_id) {
+	// 	if (s_motors[motor_id].configured) {
+	// 		configured_motors = true;
+	// 	}
+	// }
+	// if (!configured_motors) {
+	// 	log_text(LOG_WAIT_MS, LOG_LVL_WARN, "hbl3850", "No motors are configured");
+	// 	++s_driver_health.invalid_args;
+	// 	return W_FAILURE;
+	// }
 
 	// Reset the RX state of each configured motor before receive interrupts start
 	for (hbl3850_motor_id_t motor_id = 0; motor_id < HBL3850_MOTOR_COUNT; ++motor_id) {
 		if (s_motors[motor_id].configured) {
 			s_motors[motor_id].encoder_received = false;
+			s_motors[motor_id].startup_pos_received = false;
 			s_motors[motor_id].heard = false;
 			s_motors[motor_id].circuit_received = false;
 			s_motors[motor_id].temperature_received = false;
@@ -658,12 +781,23 @@ w_status_t hbl3850_driver_init(FDCAN_HandleTypeDef *hfdcan, const uint32_t can_i
 		return W_FAILURE;
 	}
 
-	if (HAL_FDCAN_ActivateNotification(g_hfdcan, FDCAN_IT_RX_FIFO1_NEW_MESSAGE, 0) != HAL_OK) {
+	if (HAL_FDCAN_ActivateNotification(g_hfdcan,
+	                                   FDCAN_IT_RX_FIFO1_NEW_MESSAGE | FDCAN_IT_RX_FIFO1_MESSAGE_LOST,
+	                                   0) != HAL_OK) {
 		++s_driver_health.init_fdcan_notification_fails;
 		log_text(LOG_WAIT_MS, LOG_LVL_WARN, "hbl3850", "FDCAN activate notification failed");
 		stop_can();
 		return W_FAILURE;
 	}
+
+	// for (hbl3850_motor_id_t motor_id = 0; motor_id < HBL3850_MOTOR_COUNT; ++motor_id) {
+	// 	hbl3850_motor_t *motor = &s_motors[motor_id];
+	// 	if (motor->configured && request_actuator_id(motor) != W_SUCCESS) {
+	// 		log_text(LOG_WAIT_MS, LOG_LVL_WARN, "hbl3850", "actuatorID request failed for node %u",
+	// 		         motor->node_id);
+	// 	}
+	// }
+
 	// Wait for NodeStatus from every configured motor
 	uint32_t start_ms = 0;
 	if (timer_get_ms(&start_ms) != W_SUCCESS) {
@@ -761,6 +895,175 @@ static w_status_t hbl3850_can_transmit_ext(uint32_t ext_id, const uint8_t *data,
 	return W_SUCCESS;
 }
 
+static uint32_t param_getset_request_id(uint8_t node_id) {
+	return (CMD_PRIORITY << DRONECAN_PRIORITY_SHIFT) |
+	       (PARAM_GETSET_SERVICE_ID << DRONECAN_SERVICE_ID_SHIFT) | DRONECAN_SERVICE_REQUEST_BIT |
+	       ((uint32_t)node_id << DRONECAN_DESTINATION_NODE_SHIFT) |
+	       (1U << DRONECAN_SERVICE_SHIFT) | OUR_NODE_ID;
+}
+
+static uint8_t next_param_transfer_id(hbl3850_motor_t *motor) {
+	uint8_t transfer_id = motor->param_getset_transfer_id;
+	motor->param_getset_transfer_id = (transfer_id + 1U) & TAIL_TRANSFER_ID_MASK;
+	return transfer_id;
+}
+
+static int64_t decode_param_integer(const uint8_t *data) {
+	uint64_t bits = 0U;
+	for (size_t i = 0; i < sizeof(bits); ++i) {
+		bits |= (uint64_t)data[i] << (8U * i);
+	}
+	int64_t value;
+	memcpy(&value, &bits, sizeof(value));
+	return value;
+}
+
+static bool decode_neutralpoint(const hbl3850_param_response_t *rx, hbl3850_neutralpoint_t *param) {
+	// Each response union starts on a byte boundary after its DSDL padding field.
+	// MKS V1.1.2 specifies an integer parameter and shows bounds of -75 to 75 on page 12.
+	size_t offset = 0U;
+	param->min_value = MKS_NEUTRALPOINT_MIN;
+	param->max_value = MKS_NEUTRALPOINT_MAX;
+	for (size_t field = 0U; field < 4U; ++field) {
+		if (offset >= rx->len) {
+			return false;
+		}
+		// Value is used for current and default. Max and min use NumericValue.
+		uint8_t tag = rx->payload[offset++] & (field < 2U ? 7U : 3U);
+		if (tag == 0U && field != 0U) {
+			continue;
+		}
+		if (tag != PARAM_GETSET_INTEGER_TAG || sizeof(int64_t) > rx->len - offset) {
+			return false;
+		}
+		if (field == 0U) {
+			param->value = decode_param_integer(rx->payload + offset);
+		} else if (field == 2U) {
+			param->max_value = decode_param_integer(rx->payload + offset);
+		} else if (field == 3U) {
+			param->min_value = decode_param_integer(rx->payload + offset);
+		}
+		offset += sizeof(int64_t);
+	}
+
+	// MKS includes a unit annotation after the name in the parameter table. Preserve those bytes.
+	static const char expected_name[] = "mks.servo.neutralpoint";
+	size_t prefix_len = sizeof(expected_name) - 1U;
+	const uint8_t *name = rx->payload + offset;
+	size_t name_len = rx->len - offset;
+	if (name_len < prefix_len || name_len > sizeof(param->name) ||
+	    memcmp(name, expected_name, prefix_len) != 0 ||
+	    (name_len > prefix_len && !isspace(name[prefix_len])) ||
+	    param->value < param->min_value || param->value > param->max_value) {
+		return false;
+	}
+
+	memcpy(param->name, name, name_len);
+	param->name_len = name_len;
+	return true;
+}
+
+static bool read_neutralpoint(hbl3850_motor_t *motor, hbl3850_neutralpoint_t *param) {
+	hbl3850_param_response_t *rx = &motor->param_response;
+	taskENTER_CRITICAL();
+	uint8_t transfer_id = next_param_transfer_id(motor);
+	rx->transfer_id = transfer_id;
+	rx->len = 0U;
+	rx->frames = 0U;
+	rx->sequence_errors = 0U;
+	rx->complete = false;
+	rx->pending = true;
+	uint32_t fifo_losses_before = s_driver_health.rx_fifo_lost_events;
+	taskEXIT_CRITICAL();
+
+	// uint13 index 2 and a 3-bit Empty tag occupy two bytes. The empty name has no bytes.
+	const uint8_t frame[4] = {MKS_NEUTRALPOINT_INDEX, 0U,
+	                          TAIL_START_OF_TRANSFER | TAIL_END_OF_TRANSFER | transfer_id};
+	TickType_t started = xTaskGetTickCount();
+	bool queued = hbl3850_can_transmit_ext(param_getset_request_id(motor->node_id), frame, 3U) ==
+	              W_SUCCESS;
+	while (queued && (xTaskGetTickCount() - started) < pdMS_TO_TICKS(PARAM_GETSET_TIMEOUT_MS)) {
+		taskENTER_CRITICAL();
+		bool complete = rx->complete;
+		taskEXIT_CRITICAL();
+		if (complete) {
+			break;
+		}
+		vTaskDelay(1);
+	}
+
+	// Once pending is cleared, the ISR leaves the reassembly buffer alone.
+	taskENTER_CRITICAL();
+	rx->pending = false;
+	uint32_t fifo_losses = s_driver_health.rx_fifo_lost_events - fifo_losses_before;
+	taskEXIT_CRITICAL();
+	if (!queued || !rx->complete) {
+		log_text(LOG_WAIT_MS, LOG_LVL_WARN, "hbl3850",
+		         "GetSet read node %u %s: %u frames, %u bytes, %u seq errors, %lu FIFO losses",
+		         (unsigned)motor->node_id, queued ? "incomplete" : "TX failed", (unsigned)rx->frames,
+		         (unsigned)rx->len, (unsigned)rx->sequence_errors, (unsigned long)fifo_losses);
+		return false;
+	}
+	if (rx->multi_frame &&
+	    dronecan_transfer_crc(PARAM_GETSET_SIGNATURE, rx->payload, rx->len) != rx->crc) {
+		log_text(LOG_WAIT_MS, LOG_LVL_WARN, "hbl3850", "GetSet read: transfer CRC mismatch");
+		return false;
+	}
+	if (!decode_neutralpoint(rx, param)) {
+		log_text(LOG_WAIT_MS, LOG_LVL_WARN, "hbl3850", "GetSet read: invalid neutralpoint response");
+		return false;
+	}
+	return true;
+}
+
+static bool queue_neutralpoint_write(hbl3850_motor_t *motor, const hbl3850_neutralpoint_t *param) {
+	uint8_t transfer[2U + 2U + sizeof(int64_t) + PARAM_GETSET_NAME_MAX_LEN] = {0};
+	uint8_t *payload = transfer + 2U; // Reserve the first two bytes for the transfer CRC.
+	payload[1] = PARAM_GETSET_INTEGER_TAG; // Index is zero for a named write.
+	for (size_t i = 0; i < sizeof(int64_t); ++i) {
+		payload[2U + i] = (uint8_t)((uint64_t)param->value >> (8U * i));
+	}
+	memcpy(payload + 2U + sizeof(int64_t), param->name, param->name_len);
+	size_t payload_len = 2U + sizeof(int64_t) + param->name_len;
+	uint16_t crc = dronecan_transfer_crc(PARAM_GETSET_SIGNATURE, payload, payload_len);
+	transfer[0] = (uint8_t)crc;
+	transfer[1] = (uint8_t)(crc >> 8U);
+
+	// The name is at least "neutralpoint", so the write always uses a multi-frame transfer.
+	uint8_t transfer_id = next_param_transfer_id(motor);
+	uint32_t request_id = param_getset_request_id(motor->node_id);
+	const size_t transfer_len = payload_len + 2U;
+	TickType_t started = xTaskGetTickCount();
+	uint8_t toggle = 0U;
+	for (size_t offset = 0U; offset < transfer_len;) {
+		uint8_t frame[CAN_CLASSIC_MAX_LEN] = {0};
+		size_t chunk_len = transfer_len - offset;
+		if (chunk_len >= sizeof(frame)) {
+			chunk_len = sizeof(frame) - 1U;
+		}
+		memcpy(frame, transfer + offset, chunk_len);
+		frame[chunk_len] = transfer_id | toggle;
+		if (offset == 0U) {
+			frame[chunk_len] |= TAIL_START_OF_TRANSFER;
+		}
+		offset += chunk_len;
+		if (offset == transfer_len) {
+			frame[chunk_len] |= TAIL_END_OF_TRANSFER;
+		}
+		while (HAL_FDCAN_GetTxFifoFreeLevel(g_hfdcan) == 0U) {
+			if ((xTaskGetTickCount() - started) >= pdMS_TO_TICKS(PARAM_GETSET_TIMEOUT_MS)) {
+				return false;
+			}
+			vTaskDelay(1);
+		}
+		if (hbl3850_can_transmit_ext(request_id, frame, (uint8_t)(chunk_len + 1U)) != W_SUCCESS) {
+			return false;
+		}
+		toggle ^= TAIL_TOGGLE;
+	}
+	return true;
+}
+
 w_status_t hbl3850_send_position_cmd(hbl3850_motor_id_t motor_id, float32_t angle_deg) {
 	if ((motor_id >= HBL3850_MOTOR_COUNT) || isnan(angle_deg)) {
 		++s_driver_health.invalid_args;
@@ -776,7 +1079,8 @@ w_status_t hbl3850_send_position_cmd(hbl3850_motor_id_t motor_id, float32_t angl
 	data[0] = s_motors[motor_id].actuator_id;
 	data[1] = COMMAND_TYPE_UNITLESS;
 	// The motor maps the unitless range -1..1 to -60..+60 degrees
-	float32_t converted_angle = angle_deg / HBL3850_MAX_ANGLE_DEG;
+	float32_t converted_angle = (angle_deg + s_motors[motor_id].test_zero_offset_deg) /
+	                             HBL3850_MAX_ANGLE_DEG;
 	// TODO: these clamp logs fire on every call while the FSM commands past +/-60 degrees (~100
 	// Hz). Count clamps in s_driver_health and report from get_status instead.
 	if (converted_angle > 1.0F) {
@@ -798,6 +1102,21 @@ w_status_t hbl3850_send_position_cmd(hbl3850_motor_id_t motor_id, float32_t angl
 	return hbl3850_can_transmit_ext(can_id, data, ARRAY_COMMAND_LEN);
 }
 
+static bool read_encoder_sample(const hbl3850_motor_t *motor, hbl3850_encoder_t *encoder) {
+	// Copy the latest reading and its flag together, since the RX ISR writes them.
+	taskENTER_CRITICAL();
+	hbl3850_encoder_raw_t raw = motor->encoder_raw;
+	bool received = motor->encoder_received;
+	taskEXIT_CRITICAL();
+	if (received) {
+		// MKS Actuator.Status reports position in degrees and speed in degrees per second.
+		encoder->position_deg = half_to_float(raw.pos_bits);
+		encoder->speed_dps = half_to_float(raw.speed_bits);
+		encoder->timestamp_ms = raw.timestamp_ms;
+	}
+	return received;
+}
+
 w_status_t hbl3850_get_encoder(hbl3850_motor_id_t motor_id, hbl3850_encoder_t *encoder) {
 	if (motor_id >= HBL3850_MOTOR_COUNT) {
 		++s_driver_health.invalid_args;
@@ -815,66 +1134,42 @@ w_status_t hbl3850_get_encoder(hbl3850_motor_id_t motor_id, hbl3850_encoder_t *e
 		return W_INVALID_PARAM;
 	}
 
-	// Copy the latest reading and its flag together, since the RX ISR writes them
-	taskENTER_CRITICAL();
-	hbl3850_encoder_raw_t raw = s_motors[motor_id].encoder_raw;
-	bool received = s_motors[motor_id].encoder_received;
-	taskEXIT_CRITICAL();
-
-	if (!received) {
+	if (!read_encoder_sample(&s_motors[motor_id], encoder)) {
 		// TODO: this fires on every call until the first Status arrives (FSM polls at ~100 Hz).
 		// Count it in s_driver_health and report from get_status instead.
 		log_text(LOG_WAIT_MS, LOG_LVL_WARN, "hbl3850", "No feedback received yet");
 		return W_FAILURE;
 	}
 
-	// Convert outside the critical section and the ISR to keep both short
-	// TODO: verify on bench that the motor reports radians (DSDL) and not degrees (MKS doc)
-	encoder->position_deg = half_to_float(raw.pos_bits) * HBL3850_RAD_TO_DEG;
-	encoder->speed_dps = half_to_float(raw.speed_bits) * HBL3850_RAD_TO_DEG;
-	encoder->timestamp_ms = raw.timestamp_ms;
 	return W_SUCCESS;
 }
 
-/**
- * @brief FDCAN RX FIFO1 callback for HBL3850 DroneCAN messages
- *
- * Called from ISR context for every frame in RX FIFO1. Reassembles multi-frame
- * Actuator.Status transfers into the motor's latest encoder reading, and decodes NodeStatus,
- * CircuitStatus and Temperature into the motor's health struct.
- */
-void HAL_FDCAN_RxFifo1Callback(FDCAN_HandleTypeDef *hfdcan, uint32_t RxFifo1ITs) {
-	// Check if the frame belongs to the right FDCAN peripheral
-	if (hfdcan != g_hfdcan) {
-		return;
-	}
-
-	if (0 == (RxFifo1ITs & FDCAN_IT_RX_FIFO1_NEW_MESSAGE)) {
-		return;
-	}
-
-	FDCAN_RxHeaderTypeDef rx_header;
-	uint8_t rx_data[CAN_CLASSIC_MAX_LEN];
-
-	if (HAL_FDCAN_GetRxMessage(hfdcan, FDCAN_RX_FIFO1, &rx_header, rx_data) != HAL_OK) {
-		++s_driver_health.rx_errors;
-		return;
-	}
-
+// Decode one frame from RX FIFO 1 in ISR context.
+static void handle_dronecan_frame(const FDCAN_RxHeaderTypeDef *header, const uint8_t *rx_data) {
 	// DroneCAN frames always use 29-bit IDs and end with a tail byte
-	if ((rx_header.IdType != FDCAN_EXTENDED_ID) || (0 == rx_header.DataLength)) {
+	if (header->IdType != FDCAN_EXTENDED_ID || header->RxFrameType != FDCAN_DATA_FRAME ||
+	    header->DataLength == 0U) {
 		return;
 	}
 
 	// DroneCAN 29-bit ID: type ID = bits 23-8, service = bit 7, source node = bits 6-0
-	uint32_t id = rx_header.Identifier;
+	uint32_t id = header->Identifier;
 	uint32_t typeID = (id >> DRONECAN_TYPE_ID_SHIFT) & DRONECAN_TYPE_ID_MASK;
 	uint32_t service = (id >> DRONECAN_SERVICE_SHIFT) & DRONECAN_SERVICE_MASK;
 	uint32_t source = id & DRONECAN_SOURCE_NODE_MASK;
 	int motor_index = find_motor_by_node_id((uint8_t)source);
 
-	// Ignore service frames and frames from unknown nodes
-	if ((service != 0U) || (-1 == motor_index)) {
+	if (-1 == motor_index) {
+		return;
+	}
+	if (service != 0U) {
+		uint32_t service_id = (id >> DRONECAN_SERVICE_ID_SHIFT) & DRONECAN_SERVICE_ID_MASK;
+		uint32_t destination = (id >> DRONECAN_DESTINATION_NODE_SHIFT) & DRONECAN_MAX_NODE_ID;
+		if (service_id == PARAM_GETSET_SERVICE_ID && destination == OUR_NODE_ID &&
+		    (id & DRONECAN_SERVICE_REQUEST_BIT) == 0U) {
+			handle_param_getset_response(&s_motors[motor_index].param_response, rx_data,
+			                             header->DataLength);
+		}
 		return;
 	}
 
@@ -886,7 +1181,7 @@ void HAL_FDCAN_RxFifo1Callback(FDCAN_HandleTypeDef *hfdcan, uint32_t RxFifo1ITs)
 		return;
 	}
 
-	uint32_t len = rx_header.DataLength;
+	uint32_t len = header->DataLength;
 	if (ACTUATOR_STATUS_TYPE == typeID) {
 		handle_actuator_status(motor_index, rx_data, len, now_ms);
 	} else if (NODE_STATUS_TYPE == typeID) {
@@ -895,6 +1190,27 @@ void HAL_FDCAN_RxFifo1Callback(FDCAN_HandleTypeDef *hfdcan, uint32_t RxFifo1ITs)
 		handle_circuit_status(motor_index, rx_data, len, now_ms);
 	} else if (TEMPERATURE_STATUS_TYPE == typeID) {
 		handle_temperature(motor_index, rx_data, len, now_ms);
+	}
+}
+
+void HAL_FDCAN_RxFifo1Callback(FDCAN_HandleTypeDef *hfdcan, uint32_t RxFifo1ITs) {
+	if (hfdcan != g_hfdcan) {
+		return;
+	}
+	if ((RxFifo1ITs & FDCAN_IT_RX_FIFO1_MESSAGE_LOST) != 0U) {
+		++s_driver_health.rx_fifo_lost_events;
+	}
+
+	// The HAL clears the interrupt flags before calling us. Multiple queued frames can share
+	// one notification, so keep consuming until the FIFO is empty.
+	while (HAL_FDCAN_GetRxFifoFillLevel(hfdcan, FDCAN_RX_FIFO1) != 0U) {
+		FDCAN_RxHeaderTypeDef header;
+		uint8_t data[CAN_CLASSIC_MAX_LEN];
+		if (HAL_FDCAN_GetRxMessage(hfdcan, FDCAN_RX_FIFO1, &header, data) != HAL_OK) {
+			++s_driver_health.rx_errors;
+			return;
+		}
+		handle_dronecan_frame(&header, data);
 	}
 }
 
@@ -1094,56 +1410,138 @@ static void motor_test_tick(hbl3850_motor_id_t motor_id, float32_t cmd_deg) {
 	vTaskDelay(pdMS_TO_TICKS(MOTOR_TEST_PERIOD_MS));
 }
 
-/**
- * @brief Move from the measured angle to to_deg at speed_dps, sending a command every test period
- * @param[in] motor_id  Motor under test
- * @param[in] to_deg    Target angle
- * @param[in] speed_dps Ramp speed in degrees per second, must be > 0
- * @return W_SUCCESS, W_INVALID_PARAM if speed_dps is NaN or not positive, or W_FAILURE if the
- * start angle or the time couldn't be read
- */
-static w_status_t motor_test_ramp(hbl3850_motor_id_t motor_id, float32_t to_deg,
-                                  float32_t speed_dps) {
-	if (isnan(speed_dps)) {
-		return W_INVALID_PARAM;
+static bool wait_for_startup_angle(const hbl3850_motor_t *motor, float32_t *angle_deg) {
+	TickType_t started = xTaskGetTickCount();
+	while ((xTaskGetTickCount() - started) < pdMS_TO_TICKS(PARAM_GETSET_TIMEOUT_MS)) {
+		taskENTER_CRITICAL();
+		bool received = motor->startup_pos_received;
+		uint16_t position = motor->startup_pos_bits;
+		taskEXIT_CRITICAL();
+		if (received) {
+			*angle_deg = half_to_float(position);
+			return true;
+		}
+		vTaskDelay(pdMS_TO_TICKS(MOTOR_TEST_PERIOD_MS));
 	}
-	if (speed_dps <= 0.0F) {
-		return W_INVALID_PARAM;
+	return false;
+}
+
+// Wait for feedback published after the call. After writing trim, give the servo time to react.
+static bool wait_for_test_angle(const hbl3850_motor_t *motor, const float32_t *before_write,
+                                float32_t *angle_deg) {
+	uint32_t started_ms;
+	if (timer_get_ms(&started_ms) != W_SUCCESS) {
+		return false;
+	}
+	bool received = false;
+	TickType_t started = xTaskGetTickCount();
+	while ((xTaskGetTickCount() - started) < pdMS_TO_TICKS(PARAM_GETSET_TIMEOUT_MS)) {
+		hbl3850_encoder_t encoder;
+		if (read_encoder_sample(motor, &encoder) &&
+		    (int32_t)(encoder.timestamp_ms - started_ms) > 0 && isfinite(encoder.position_deg)) {
+			*angle_deg = encoder.position_deg;
+			received = true;
+			if (before_write == NULL || fabsf(*angle_deg) <= MOTOR_TEST_ZERO_TOLERANCE_DEG ||
+			    fabsf(*angle_deg - *before_write) >= MOTOR_TEST_ZERO_TOLERANCE_DEG) {
+				return true;
+			}
+		}
+		vTaskDelay(pdMS_TO_TICKS(MOTOR_TEST_PERIOD_MS));
+	}
+	return received;
+}
+
+static int64_t next_neutralpoint(const hbl3850_neutralpoint_t *param, int64_t delta) {
+	if (delta > 0 && param->value > INT64_MAX - delta) {
+		return param->max_value;
+	}
+	if (delta < 0 && param->value < INT64_MIN - delta) {
+		return param->min_value;
+	}
+	int64_t requested = param->value + delta;
+	if (requested > param->max_value) {
+		return param->max_value;
+	}
+	if (requested < param->min_value) {
+		return param->min_value;
+	}
+	return requested;
+}
+
+static bool trim_startup_angle(hbl3850_motor_t *motor, float32_t *angle_deg) {
+	hbl3850_neutralpoint_t param;
+	if (fabsf(*angle_deg) <= MOTOR_TEST_ZERO_TOLERANCE_DEG || !read_neutralpoint(motor, &param)) {
+		return true;
 	}
 
-	// Start from where the motor actually is
-	hbl3850_encoder_t encoder = {0};
-	if (W_SUCCESS != hbl3850_get_encoder(motor_id, &encoder)) {
+	// The correction is for the startup shaft position. Skip hardware trim if it has since moved.
+	float32_t current_deg;
+	if (!wait_for_test_angle(motor, NULL, &current_deg) ||
+	    fabsf(current_deg - *angle_deg) > MOTOR_TEST_STARTUP_DRIFT_TOLERANCE_DEG) {
+		return true;
+	}
+
+	// Start with the documented resolution and measure the sign and scale of the actual response.
+	float32_t feedback_deg_per_unit = -MKS_NEUTRALPOINT_STEP_DEG;
+	for (unsigned attempt = 0U; attempt < MOTOR_TEST_MAX_TRIM_WRITES; ++attempt) {
+		int64_t delta = llroundf(-*angle_deg / feedback_deg_per_unit);
+		if (delta == 0) {
+			break;
+		}
+		int64_t previous_trim = param.value;
+		param.value = next_neutralpoint(&param, delta);
+		if (param.value == previous_trim) {
+			log_text(LOG_WAIT_MS, LOG_LVL_WARN, "hbl3850", "Neutralpoint reached servo trim limit");
+			break;
+		}
+		if (!queue_neutralpoint_write(motor, &param)) {
+			log_text(LOG_WAIT_MS, LOG_LVL_WARN, "hbl3850", "Could not queue neutralpoint write");
+			break;
+		}
+		motor->test_trim_written = true;
+
+		// Use Actuator.Status to select the next correction. No position commands are sent here.
+		float32_t previous_deg = current_deg;
+		if (!wait_for_test_angle(motor, &previous_deg, &current_deg)) {
+			return false;
+		}
+		*angle_deg = current_deg;
+		if (fabsf(current_deg) <= MOTOR_TEST_ZERO_TOLERANCE_DEG) {
+			return true;
+		}
+		float32_t change_deg = current_deg - previous_deg;
+		if (fabsf(change_deg) < MOTOR_TEST_ZERO_TOLERANCE_DEG) {
+			log_text(LOG_WAIT_MS, LOG_LVL_WARN, "hbl3850", "Encoder did not respond to neutralpoint");
+			break;
+		}
+		feedback_deg_per_unit = change_deg / (float32_t)(param.value - previous_trim);
+	}
+	return true;
+}
+
+static w_status_t motor_test_zero_at_startup_position(hbl3850_motor_t *motor) {
+	if (motor->test_zero_ready) {
+		return W_SUCCESS;
+	}
+	float32_t angle_deg;
+	// If feedback was lost after a queued write, resolve the reference before sending movement.
+	bool have_angle;
+	if (motor->test_trim_written) {
+		have_angle = wait_for_test_angle(motor, NULL, &angle_deg);
+	} else {
+		have_angle = wait_for_startup_angle(motor, &angle_deg) && trim_startup_angle(motor, &angle_deg);
+	}
+	if (!have_angle) {
+		log_text(LOG_WAIT_MS, LOG_LVL_WARN, "hbl3850", "No encoder feedback for test zero");
 		return W_FAILURE;
 	}
-	float32_t from_deg = encoder.position_deg;
 
-	uint32_t start_ms = 0U;
-	if (W_SUCCESS != timer_get_ms(&start_ms)) {
-		return W_FAILURE;
-	}
-	uint32_t now_ms = start_ms;
-	uint32_t duration_ms = (uint32_t)((fabsf(to_deg - from_deg) / speed_dps) * MOTOR_TEST_MS_PER_S);
-
-	// The command follows a straight line from from_deg to to_deg over duration_ms, which sets the
-	// speed. The last pass is clamped, so it sends exactly to_deg.
-	bool done = false;
-	while (!done) {
-		uint32_t elapsed_ms = now_ms - start_ms;
-		if (elapsed_ms >= duration_ms) {
-			elapsed_ms = duration_ms;
-			done = true;
-		}
-		// Already at the target: send it directly instead of dividing by zero
-		float32_t cmd_deg = to_deg;
-		if (duration_ms > 0U) {
-			cmd_deg =
-				from_deg + (((to_deg - from_deg) * (float32_t)elapsed_ms) / (float32_t)duration_ms);
-		}
-		motor_test_tick(motor_id, cmd_deg);
-		if (W_SUCCESS != timer_get_ms(&now_ms)) {
-			return W_FAILURE;
-		}
+	// The remaining angle is the startup shaft position in the servo's current coordinates.
+	motor->test_zero_offset_deg = fabsf(angle_deg) <= MOTOR_TEST_ZERO_TOLERANCE_DEG ? 0.0F : angle_deg;
+	motor->test_zero_ready = true;
+	if (motor->test_zero_offset_deg != 0.0F) {
+		log_text(LOG_WAIT_MS, LOG_LVL_WARN, "hbl3850", "Using software zero offset %ld (0.1 deg)",
+		         lroundf(motor->test_zero_offset_deg * MKS_NEUTRALPOINT_UNITS_PER_DEG));
 	}
 	return W_SUCCESS;
 }
@@ -1186,23 +1584,14 @@ w_status_t hbl3850_motor_test(hbl3850_motor_id_t motor_id) {
 		return W_FAILURE;
 	}
 
+	// 1. Set the startup position as zero, using a command offset for any remaining error.
+	w_status_t status = motor_test_zero_at_startup_position(&s_motors[motor_id]);
+	if (W_SUCCESS != status) {
+		return status;
+	}
 	uint32_t tx_errors_at_start = s_driver_health.tx_errors;
 
-	// 1. Set the start point as 0
-	w_status_t status = motor_test_ramp(motor_id, MOTOR_TEST_START_DEG, MOTOR_TEST_RAMP_DPS);
-	if (W_SUCCESS != status) {
-		return status;
-	}
-
-	// 2. At 1 deg/s from 0 to -20, then back to +20
-	status = motor_test_ramp(motor_id, -MOTOR_TEST_RAMP_LIMIT_DEG, MOTOR_TEST_RAMP_DPS);
-	if (W_SUCCESS != status) {
-		return status;
-	}
-	status = motor_test_ramp(motor_id, MOTOR_TEST_RAMP_LIMIT_DEG, MOTOR_TEST_RAMP_DPS);
-	if (W_SUCCESS != status) {
-		return status;
-	}
+	// 2. The slow sweep is disabled for this test.
 
 	// 3. Wait 10 s at +20
 	status = motor_test_hold(motor_id, MOTOR_TEST_RAMP_LIMIT_DEG, MOTOR_TEST_HOLD_MS);
@@ -1221,16 +1610,16 @@ w_status_t hbl3850_motor_test(hbl3850_motor_id_t motor_id) {
 	if (W_SUCCESS != status) {
 		return status;
 	}
-	for (int32_t deg = 1; deg <= MOTOR_TEST_ALT_MAX_DEG; ++deg) {
-		status = motor_test_hold(motor_id, (float32_t)deg, MOTOR_TEST_STEP_MS);
-		if (W_SUCCESS != status) {
-			return status;
-		}
-		status = motor_test_hold(motor_id, (float32_t)(-deg), MOTOR_TEST_STEP_MS);
-		if (W_SUCCESS != status) {
-			return status;
-		}
-	}
+	// for (int32_t deg = 1; deg <= 20; ++deg) {
+	// 	status = motor_test_hold(motor_id, (float32_t)deg, MOTOR_TEST_STEP_MS);
+	// 	if (W_SUCCESS != status) {
+	// 		return status;
+	// 	}
+	// 	status = motor_test_hold(motor_id, (float32_t)(-deg), MOTOR_TEST_STEP_MS);
+	// 	if (W_SUCCESS != status) {
+	// 		return status;
+	// 	}
+	// }
 
 	// 6. Wait 10 s at -10, where step 5 ended
 	status = motor_test_hold(motor_id, -(float32_t)MOTOR_TEST_ALT_MAX_DEG, MOTOR_TEST_HOLD_MS);
@@ -1243,6 +1632,33 @@ w_status_t hbl3850_motor_test(hbl3850_motor_id_t motor_id) {
 		sizeof(MOTOR_TEST_STEP_SEQUENCE_DEG) / sizeof(MOTOR_TEST_STEP_SEQUENCE_DEG[0]);
 	for (uint32_t i = 0U; i < step_sequence_len; ++i) {
 		status = motor_test_hold(motor_id, MOTOR_TEST_STEP_SEQUENCE_DEG[i], MOTOR_TEST_STEP_MS);
+		if (W_SUCCESS != status) {
+			return status;
+		}
+	}
+
+	float32_t motor_slow_seq[4] = {0.0, -60, 20, 0.0};
+
+	float32_t last_enc_data = 0;
+
+	for (uint8_t i = 0; i < 4; ++i) {
+		hbl3850_encoder_t enc = {0};
+		last_enc_data = 1000;
+		hbl3850_get_encoder(motor_id, &enc);
+		float32_t diff = ((enc.position_deg -  s_motors[motor_id].test_zero_offset_deg) > motor_slow_seq[i]) ? -1 : 1;
+		while (W_SUCCESS == hbl3850_get_encoder(motor_id, &enc) && ((enc.position_deg -  s_motors[motor_id].test_zero_offset_deg) != last_enc_data) && ((motor_slow_seq[i] - (enc.position_deg -  s_motors[motor_id].test_zero_offset_deg)) * diff > 0)) {
+			motor_test_hold(motor_id, (enc.position_deg -  s_motors[motor_id].test_zero_offset_deg) + diff * 5, 50);
+			motor_test_hold(motor_id, (enc.position_deg -  s_motors[motor_id].test_zero_offset_deg) + diff * 5, 50);
+
+			last_enc_data = (enc.position_deg -  s_motors[motor_id].test_zero_offset_deg);
+		}
+	}
+
+
+	const uint32_t step_sequence_len_2 =
+		sizeof(MOTOR_TEST_STEP_SEQUENCE_DEG_2) / sizeof(MOTOR_TEST_STEP_SEQUENCE_DEG_2[0]);
+	for (uint32_t i = 0U; i < step_sequence_len_2; ++i) {
+		status = motor_test_hold(motor_id, MOTOR_TEST_STEP_SEQUENCE_DEG_2[i], MOTOR_TEST_STEP_MS);
 		if (W_SUCCESS != status) {
 			return status;
 		}

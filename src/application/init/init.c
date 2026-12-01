@@ -133,9 +133,9 @@ static void system_init_task(void *arg) {
 #if defined(MOTOR_TYPE) && (MOTOR_TYPE == 0)
 	non_crit_status |= ak45_driver_init(&hfdcan1, MOTOR_INIT_TIMEOUT_MS);
 #elif defined(MOTOR_TYPE) && (MOTOR_TYPE == 1)
-	non_crit_status |= hbl3850_driver_init(&hfdcan1, MOTOR_INIT_TIMEOUT_MS);
 	// TODO add the rest of the motors
-	non_crit_status |= hbl3850_motor_init(MOTOR_ID, 0xff, 0xff); // TODO Filler
+	non_crit_status |= hbl3850_motor_init(MOTOR_ID, 117, 0); // TODO Filler
+	non_crit_status |= hbl3850_driver_init(&hfdcan1, MOTOR_INIT_TIMEOUT_MS);
 #endif
 
 	// init hardware drivers
@@ -241,9 +241,24 @@ static void system_init_task(void *arg) {
 	}
 #endif
 	// its blinky now
+	volatile float32_t i = 1;
+
+	// hbl3850_encoder_t enc = {0};
 	while (1) {
 		gpio_toggle(GPIO_PIN_GREEN_LED, 1);
 		vTaskDelay(500);
+
+		if (i != 0) {
+			hbl3850_motor_test(MOTOR_ID);
+			// i = 0;
+			vTaskDelay(10000);
+		}
+
+		// hbl3850_get_encoder(MOTOR_ID, &enc);
+
+		// if (enc.position_deg == 0){
+		// 	vTaskDelay(1);
+		// }
 
 		if (ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(0)) != 0) {
 			// TODO: TEST ONLY

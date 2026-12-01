@@ -305,13 +305,19 @@ def _servo_motor_groups(type_map: dict[str, pd.DataFrame]) -> list[GroupSpec]:
     if not motor_ids:
         motor_ids.append(None)
 
-    fields = ("angle", "curr", "volt", "temp")
+    measurements = (
+        ("angle", "Angle"),
+        ("curr", "Current"),
+        ("volt", "Voltage"),
+        ("temp", "Temperature"),
+    )
     return [
         GroupSpec(
-            "Servo Motor" if motor_id is None else f"Servo Motor {motor_id}",
-            tuple(ChannelSpec("servo_motor", (field,), field, motor_id) for field in fields),
+            f"Servo Motor {label}" if motor_id is None else f"Servo Motor {motor_id} {label}",
+            (ChannelSpec("servo_motor", (field,), label, motor_id),),
         )
         for motor_id in motor_ids
+        for field, label in measurements
     ]
 
 
