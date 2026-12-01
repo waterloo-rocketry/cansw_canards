@@ -35,6 +35,8 @@
 #include "drivers/sd_card/sd_card.h"
 #include "drivers/timer/timer.h"
 #include "drivers/uart/uart.h"
+#include "common/benchmark/benchmark.h"
+#include "drivers/MX25L25645G/flash_logger.h"
 
 // Maximum number of initialization retries before giving up
 #define MAX_INIT_RETRIES 1
@@ -75,7 +77,7 @@ const uint32_t health_checks_task_priority = 10;
 
 bool done_sys_init = false;
 const uint32_t telem_task_priority = 10; // TODO: decide telem task priority
-
+BENCHMARK_FILE_INIT(8,6000000);
 // Motor calibration callback.
 // Run this in init to avoid blocking other tasks for too long, so blinky will
 // survive.
