@@ -167,7 +167,9 @@ w_status_t flash_init() {
 			is_init = true;
 		}
 	}
-	return mx25l25645g_mount(&lfs);
+	mx25l25645g_mount(&lfs);
+	lfs_format(&lfs, lfs.cfg);
+	return lfs_mount(&lfs, lfs.cfg);
 }
 
 w_status_t flash_file_open(flash_file_t *p_file, const char *p_path, const int16_t flags) {

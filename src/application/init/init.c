@@ -161,8 +161,12 @@ static void system_init_task(void *arg) {
 		proc_handle_fatal_error("sysinit");
 	}
 
+	SINGLE_BENCHMARK_START(0);
+	flash_init();
+	SINGLE_BENCHMARK_END(0);
+
 	done_sys_init = true;
-	flash_file_t p_file;
+	flash_file_t p_file ;
 	lfs_size_t p_read_size;
 	const char *message = "hello, how long does it take to write 53 characters?";
 	char read_buffer[100];
@@ -177,21 +181,11 @@ static void system_init_task(void *arg) {
 	int counter=0;
 	char filename[13];
 
-	DWT_init();
-	SINGLE_BENCHMARK_START(0);
-	flash_init();
-	SINGLE_BENCHMARK_END(0);
+	snprintf(filename, 13, "%07d.bin", counter);
+
+	flash_file_open(&p_file, filename, LFS_O_RDWR| LFS_O_CREAT);
 
 	for (int k=0; k<100;k++){
-		if (0 == k%10){
-			snprintf(filename, 13, "%07d.bin", counter);
-		}
-		else{
-			snprintf(filename, 13, "%08d.bin", counter);
-		}
-		SINGLE_BENCHMARK_START(1);
-		flash_file_open(&p_file, filename, LFS_O_RDWR| LFS_O_CREAT);
-		SINGLE_BENCHMARK_END(1);
 		SINGLE_BENCHMARK_START(2);
 		flash_file_write(&p_file, message, 60, 5, 1);
 		SINGLE_BENCHMARK_END(2);
@@ -202,25 +196,24 @@ static void system_init_task(void *arg) {
 		flash_file_read(&p_file, read_buffer, 30, 5, 0, &p_read_size);
 		SINGLE_BENCHMARK_END(3);
 		SINGLE_BENCHMARK_START(4);
-		flash_file_close(&p_file);
 		SINGLE_BENCHMARK_END(4);
 		counter+=1;
 	}
+
+	flash_file_close(&p_file);
 	GET_BENCHMARK_STAT(0, &benchmark_0);
-	GET_BENCHMARK_STAT(1, &benchmark_1);
 	GET_BENCHMARK_STAT(2, &benchmark_2);
 	GET_BENCHMARK_STAT(3, &benchmark_3);
 	GET_BENCHMARK_STAT(4, &benchmark_4);
 	GET_BENCHMARK_STAT(6, &benchmark_6);
 
 	uint32_t init_time= BENCH_CYCLES_TO_US(benchmark_0.last);
-	uint32_t open_time= BENCH_CYCLES_TO_US(benchmark_1.sum / benchmark_1.count);
 	uint32_t write_time= BENCH_CYCLES_TO_US(benchmark_2.sum / benchmark_2.count);
 	uint32_t read_time= BENCH_CYCLES_TO_US(benchmark_3.sum / benchmark_3.count);
 	uint32_t close_time= BENCH_CYCLES_TO_US(benchmark_4.sum / benchmark_4.count);
 	uint32_t sync_time= BENCH_CYCLES_TO_US(benchmark_6.sum/benchmark_6.count);
 
-	SINGLE_BENCHMARK_START(5);
+	// SINGLE_BENCHMARK_START(5);
 	flash_clear_logs();
 	SINGLE_BENCHMARK_END(5);
 	GET_BENCHMARK_STAT(5, &benchmark_5);
@@ -230,7 +223,7 @@ static void system_init_task(void *arg) {
 	SINGLE_BENCHMARK_END(7);
 	GET_BENCHMARK_STAT(7, &benchmark_7);
 	uint32_t reformat_time= BENCH_CYCLES_TO_US(benchmark_7.last);
-	uint32_t tot= init_time + open_time + write_time + sync_time + read_time + close_time + clear_logs_time + reformat_time;
+	uint32_t tot= init_time + write_time + sync_time + read_time + close_time + clear_logs_time + reformat_time;
 
 
 	// Create FreeRTOS tasks

@@ -21,7 +21,7 @@ static_assert(FLASH_CACHE_SIZE < (0x10000 * FLASH_PAGE_SIZE),
 
 // TODO: add INIT Checks
 static const uint32_t FLASH_SINGLE_DELAY_MS =
-	100; // this represents the maximum amount of delay for a single operation
+	2000; // this represents the maximum amount of delay for a single operation
 static const uint32_t MAX_RDSTATUS_ATTEMPTS = 2;
 static const uint16_t WEL_BIT_MASK = 0x2;
 static const uint16_t WIP_BIT_MASK = 0x1;
