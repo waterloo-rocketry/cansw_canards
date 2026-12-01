@@ -170,10 +170,10 @@ static w_status_t GPS_LATITUDE_callback(const can_msg_t *msg) {
 		return W_FAILURE;
 	}
 	taskENTER_CRITICAL();
-	gps_lat_data.buffer.degrees = lat_degrees;
-	gps_lat_data.buffer.minutes = lat_minutes;
-	gps_lat_data.buffer.dminutes = lat_dminutes;
-	gps_lat_data.buffer.dir = lat_dir;
+	gps_lat_data.buffer.lat_degrees = lat_degrees;
+	gps_lat_data.buffer.lat_minutes = lat_minutes;
+	gps_lat_data.buffer.lat_dminutes = lat_dminutes;
+	gps_lat_data.buffer.lat_dir = lat_dir;
 	taskEXIT_CRITICAL();
 	gps_lat_data.is_valid = true;
 	return W_SUCCESS;
@@ -196,10 +196,10 @@ static w_status_t GPS_LONGITUDE_callback(const can_msg_t *msg) {
 		return W_FAILURE;
 	}
 	taskENTER_CRITICAL();
-	gps_lon_data.buffer.degrees = lon_degrees;
-	gps_lon_data.buffer.minutes = lon_minutes;
-	gps_lon_data.buffer.dminutes = lon_dminutes;
-	gps_lon_data.buffer.dir = lon_dir;
+	gps_lon_data.buffer.lon_degrees = lon_degrees;
+	gps_lon_data.buffer.lon_minutes = lon_minutes;
+	gps_lon_data.buffer.lon_dminutes = lon_dminutes;
+	gps_lon_data.buffer.lon_dir = lon_dir;
 	taskEXIT_CRITICAL();
 	gps_lon_data.is_valid = true;
 	return W_SUCCESS;
@@ -335,10 +335,10 @@ w_status_t sgps_can_get_gps_latitude(gps_latitude_data_t *latitude, uint32_t *ti
 		return W_NO_DATA;
 	}
 	taskENTER_CRITICAL();
-	latitude->degrees = gps_lat_data.buffer.degrees;
-	latitude->minutes = gps_lat_data.buffer.minutes;
-	latitude->dminutes = gps_lat_data.buffer.dminutes;
-	latitude->dir = gps_lat_data.buffer.dir;
+	latitude->lat_degrees = gps_lat_data.buffer.lat_degrees;
+	latitude->lat_minutes = gps_lat_data.buffer.lat_minutes;
+	latitude->lat_dminutes = gps_lat_data.buffer.lat_dminutes;
+	latitude->lat_dir = gps_lat_data.buffer.lat_dir;
 	*timestamp_ms = gps_lat_data.timestamp;
 	taskEXIT_CRITICAL();
 	return W_SUCCESS;
@@ -358,10 +358,10 @@ w_status_t sgps_can_get_gps_longitude(gps_longitude_data_t *longitude, uint32_t 
 		return W_FAILURE;
 	}
 	taskENTER_CRITICAL();
-	longitude->degrees = gps_lon_data.buffer.degrees;
-	longitude->minutes = gps_lon_data.buffer.minutes;
-	longitude->dminutes = gps_lon_data.buffer.dminutes;
-	longitude->dir = gps_lon_data.buffer.dir;
+	longitude->lon_degrees = gps_lon_data.buffer.lon_degrees;
+	longitude->lon_minutes = gps_lon_data.buffer.lon_minutes;
+	longitude->lon_dminutes = gps_lon_data.buffer.lon_dminutes;
+	longitude->lon_dir = gps_lon_data.buffer.lon_dir;
 	*timestamp_ms = gps_lon_data.timestamp;
 	taskEXIT_CRITICAL();
 	return W_SUCCESS;
