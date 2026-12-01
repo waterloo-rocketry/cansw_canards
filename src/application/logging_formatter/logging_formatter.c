@@ -94,7 +94,8 @@ w_status_t logging_formatter_init(void) {
 	formatter_buffer.file_instance_count = 0;
 	logging_formatter_health.types_created = 0;
 
-	uint8_t init_buffer[BLOCKSIZE] = {0};
+	static uint8_t init_buffer[BLOCKSIZE] PERIPHERAL_ACCESSIBLE_MEMORY_BSS = {0};
+	memset(init_buffer, 0, sizeof(init_buffer));
 
 	// first 64 blocks are reserved
 	chunk_num = 1;

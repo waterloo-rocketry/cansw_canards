@@ -20,7 +20,6 @@ extern "C" {
 #include "rocketlib.h"
 #include "common/math/math-algebra3d.h"
 #include "common/math/math.h"
-#include "drivers/altimu-10/altimu-10.h"
 #include "drivers/timer/timer.h"
 #include "application/telemetry/telemetry.h"
 #include "queue.h"
