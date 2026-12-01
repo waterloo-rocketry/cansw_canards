@@ -138,7 +138,7 @@ TEST_F(Lsm6dsv32xTest, InitFailByI2CWrite) {
 }
 
 TEST_F(Lsm6dsv32xTest, InitFailBySanityCheck) {
-    i2c_write_reg_fake.return_val = W_FAILURE;
+    i2c_write_reg_fake.return_val = W_SUCCESS;
     gpio_register_interrupt_callback_fake.return_val = W_SUCCESS;
     i2c_read_reg_fake.custom_fake = i2c_read_reg_custom_fake_false_whoami;
 

@@ -12,8 +12,6 @@
 #include "semphr.h"
 
 #include "drivers/gpio/gpio.h"
-#include "drivers/iis2mdc/IIS2MDC.h"
-#include "drivers/lsm6dsv32x/LSM6DSV32X.h"
 
 // Private --------------------------------------------------------------------
 
