@@ -14,7 +14,7 @@
  * S
  */
 typedef enum {
-	N = 0x4E,
+	N = 0x4e,
 	S = 0x53,
 	E = 0x45,
 	W = 0x57
@@ -102,8 +102,7 @@ w_status_t sgps_can_get_longitude(gps_longitude_data_t *longitude, uint32_t *tim
  * @note there is lacking documentation on the daltitude data
  * @return status of the operation
  */
-w_status_t sgps_can_get_altitude(uint32_t *altitude, uint8_t *daltitude,
-                                     uint32_t *timestamp_ms);
+w_status_t sgps_can_get_altitude(uint32_t *altitude, uint8_t *daltitude, uint32_t *timestamp_ms);
 
 /**
  * @brief read freshest gps info received over CAN
