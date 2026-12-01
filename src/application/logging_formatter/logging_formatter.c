@@ -1,8 +1,15 @@
 #include "application/logging_formatter/logging_formatter.h"
 #include "application/health_checks/health_checks.h"
 #include "application/logger/log.h"
-#include "common/common.h"
+#include "common/benchmark/benchmark.h"
+#include "common/system_common.h"
+#include "FreeRTOS.h"
+#include "task.h"
+#include "rocketlib.h"
 #include <inttypes.h>
+
+// 0: complete formatter write; 1: raw SD write.
+BENCHMARK_FILE_INIT(2, 6500);
 
 #define CHUNK_SIZE 32768U
 #define TIMEOUT_MS 1000U
@@ -32,7 +39,7 @@ typedef struct {
 } logging_formatter_buffer_t;
 
 static logging_formatter_health_t logging_formatter_health = {0};
-static logging_formatter_buffer_t formatter_buffer;
+static logging_formatter_buffer_t formatter_buffer PERIPHERAL_ACCESSIBLE_MEMORY_BSS;
 
 static const uint8_t HEADER[4] = {67, 107, 207, 255};
 
@@ -93,7 +100,8 @@ w_status_t logging_formatter_init(void) {
 	formatter_buffer.file_instance_count = 0;
 	logging_formatter_health.types_created = 0;
 
-	uint8_t init_buffer[BLOCKSIZE] = {0};
+	static uint8_t init_buffer[BLOCKSIZE] PERIPHERAL_ACCESSIBLE_MEMORY_BSS = {0};
+	memset(init_buffer, 0, sizeof(init_buffer));
 
 	// first 64 blocks are reserved
 	chunk_num = 1;
@@ -220,6 +228,11 @@ w_status_t logging_formatter_write(const uint8_t *buffer, uint32_t buffer_length
 		return W_FAILURE;
 	}
 
+#ifdef ENABLE_BENCHMARK
+	taskENTER_CRITICAL();
+	SINGLE_BENCHMARK_START(0);
+	taskEXIT_CRITICAL();
+#endif
 	formatter_buffer.writing_buffer[5] =
 		(formatter_buffer.writing_buffer[5] & 0xf8) + (uint8_t)(ctx->data_type & 0x03);
 	uint32_t counter = ctx->chunk_count;
@@ -243,11 +256,27 @@ w_status_t logging_formatter_write(const uint8_t *buffer, uint32_t buffer_length
 	// Taking the left 8 bits and then taking the right 8 bits of a 16 bit number
 	// 0xFF = 0b11111111
 
-	if (W_SUCCESS != raw_logger_SD_write(formatter_buffer.writing_buffer,
-	                                     formatter_buffer.chunk * CHUNK_SIZE, CHUNK_SIZE,
-	                                     TIMEOUT_MS)) {
+#ifdef ENABLE_BENCHMARK
+	taskENTER_CRITICAL();
+	SINGLE_BENCHMARK_START(1);
+	taskEXIT_CRITICAL();
+#endif
+	w_status_t status = raw_logger_SD_write(formatter_buffer.writing_buffer,
+	                                         formatter_buffer.chunk * CHUNK_SIZE, CHUNK_SIZE,
+	                                         TIMEOUT_MS);
+#ifdef ENABLE_BENCHMARK
+	taskENTER_CRITICAL();
+	SINGLE_BENCHMARK_END(1);
+	taskEXIT_CRITICAL();
+#endif
+	if (W_SUCCESS != status) {
 		logging_formatter_health.write_error++;
 		log_text(0, LOG_LVL_WARN, "FORMAT", "Failed to write.");
+#ifdef ENABLE_BENCHMARK
+		taskENTER_CRITICAL();
+		SINGLE_BENCHMARK_END(0);
+		taskEXIT_CRITICAL();
+#endif
 		return W_FAILURE;
 	}
 
@@ -278,8 +307,21 @@ w_status_t logging_formatter_write(const uint8_t *buffer, uint32_t buffer_length
 
 	formatter_buffer.chunk += 1;
 
+#ifdef ENABLE_BENCHMARK
+	taskENTER_CRITICAL();
+	SINGLE_BENCHMARK_END(0);
+	taskEXIT_CRITICAL();
+#endif
 	return W_SUCCESS;
 }
+
+#ifdef ENABLE_BENCHMARK
+void get_log_formatter_benchmark_data(benchmark_data_t p_datas[2]) {
+	for (uint8_t i = 0; i < 2; i++) {
+		GET_BENCHMARK_STAT(i, &p_datas[i]);
+	}
+}
+#endif
 
 // TODO: this needs a module update in health checks for it to be actually done
 // such as: timeout offset, possibly full card? idk to be considered

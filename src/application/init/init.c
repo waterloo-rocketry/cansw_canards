@@ -1,11 +1,13 @@
 // Add these includes for hardware handles
 #include "FreeRTOS.h"
 #include "adc.h" // For hadc1
+#include "cmsis_os2.h"
 #include "fdcan.h" // For hfdcan1 and hfdcan3
 #include "i2c.h" // For hi2c2, hi2c4
 #include "sdmmc.h" // For log.c
 #include "stm32h7xx_hal.h"
 #include "task.h"
+#include "timers.h"
 #include "usart.h"
 
 #include "GNC_codegen.h"
@@ -28,15 +30,34 @@
 #include "drivers/ad_breakout_board/ad_breakout_board.h"
 #include "drivers/adc/adc.h"
 #include "drivers/ak45_driver/ak45_driver.h"
-#include "drivers/altimu-10/altimu-10.h"
 #include "drivers/gpio/gpio.h"
 #include "drivers/i2c/i2c.h"
 #include "drivers/iis2mdc/IIS2MDC.h"
 #include "drivers/lsm6dsv32x/LSM6DSV32X.h"
-#include "drivers/movella/movella.h"
 #include "drivers/raw_logger/raw_logger.h"
 #include "drivers/timer/timer.h"
 #include "drivers/uart/uart.h"
+
+#include "common/benchmark/benchmark.h"
+extern void get_nav_codegen_benchmark_data(benchmark_data_t p_datas[10]);
+extern void get_fsm_benchmark_data(benchmark_data_t p_datas[5]);
+#ifdef ENABLE_BENCHMARK
+extern void get_log_benchmark_data(benchmark_data_t p_datas[1]);
+extern void get_log_formatter_benchmark_data(benchmark_data_t p_datas[2]);
+extern void get_baro_benchmark_data(benchmark_data_t p_datas[5]);
+extern void get_ad_board_benchmark_data(benchmark_data_t p_datas[1]);
+extern void get_imu_benchmark_data(benchmark_data_t p_datas[4]);
+extern void get_adxl_benchmark_data(benchmark_data_t p_datas[3]);
+extern void get_adxl_i2c_benchmark_data(benchmark_data_t p_datas[1]);
+extern void get_mag_benchmark_data(benchmark_data_t p_datas[4]);
+extern void get_adxrs_benchmark_data(benchmark_data_t p_datas[2]);
+extern void get_ads1219_benchmark_data(benchmark_data_t p_datas[3]);
+extern void get_uart_benchmark_data(benchmark_data_t p_datas[2]);
+extern void get_motor_benchmark_data(benchmark_data_t p_datas[3]);
+extern void get_can_benchmark_data(benchmark_data_t p_datas[3]);
+extern void get_gpio_benchmark_data(benchmark_data_t p_datas[4]);
+#endif
+extern osThreadId_t defaultTaskHandle;
 
 // Maximum number of initialization retries before giving up
 #define MAX_INIT_RETRIES 1
@@ -44,7 +65,7 @@
 // Delay between initialization retries in milliseconds
 #define INIT_RETRY_DELAY_MS 1000
 
-static const uint32_t MOTOR_INIT_TIMEOUT_MS = 10 * 1000; // 10 seconds
+static const uint32_t MOTOR_INIT_TIMEOUT_MS = 10 * 1; // 10 seconds
 
 // Initialize task handles to NULL
 TaskHandle_t log_task_handle = NULL;
@@ -133,7 +154,6 @@ static void system_init_task(void *arg) {
 	// init application modules
 	crit_status |= navigator_init();
 	crit_status |= health_check_init();
-	non_crit_status |= movella_init();
 	crit_status |= flight_phase_init();
 	crit_status |= sensor_handler_init();
 	crit_status |= can_handler_init(&hfdcan3);
@@ -183,9 +203,6 @@ static void system_init_task(void *arg) {
 	task_status &= xTaskCreate(can_handler_task_tx, "can handler tx", 256, NULL,
 	                           can_handler_tx_priority, &can_handler_handle_tx);
 
-	task_status &= xTaskCreate(movella_task, "movella", 512, NULL, movella_task_priority,
-	                           &movella_task_handle);
-
 	task_status &=
 		xTaskCreate(ms5611_task, "ms5611", 256, NULL, ms5611_task_priority, &ms5611_task_handle);
 	// TODO: set the correct size
@@ -219,7 +236,41 @@ static void system_init_task(void *arg) {
 		log_text(0, LOG_LVL_FATAL, "SystemInit", "failed to add calibration callback");
 		ak45_send_disable_cmd();
 	}
+
+#ifdef ENABLE_BENCHMARK
+	// Reuse one snapshot buffer; log after leaving each critical section.
+	benchmark_data_t io_benchmark_datas[5] = {0};
+	static const struct {
+		const char *name;
+		void (*get_data)(benchmark_data_t *);
+		uint8_t count;
+		uint8_t active_mask;
+	} io_benchmark_groups[] = {
+		{"log", get_log_benchmark_data, 1, 0x01},
+		{"log_formatter", get_log_formatter_benchmark_data, 2, 0x03},
+		{"baro", get_baro_benchmark_data, 5, 0x1f},
+		{"ad_board", get_ad_board_benchmark_data, 1, 0x01},
+		{"imu", get_imu_benchmark_data, 4, 0x0b},
+		{"adxl", get_adxl_benchmark_data, 3, 0x07},
+		{"adxl_i2c", get_adxl_i2c_benchmark_data, 1, 0x01},
+		{"mag", get_mag_benchmark_data, 4, 0x0b},
+		{"adxrs", get_adxrs_benchmark_data, 2, 0x03},
+		{"ads1219", get_ads1219_benchmark_data, 3, 0x04},
+		{"uart", get_uart_benchmark_data, 2, 0x02},
+		{"motor", get_motor_benchmark_data, 3, 0x07},
+		{"can", get_can_benchmark_data, 3, 0x04},
+		{"gpio", get_gpio_benchmark_data, 4, 0x0f},
+	};
+#endif
+
+	// benchmark stuff
+	benchmark_data_t nav_benchmark_datas[10] = {0};
+	benchmark_data_t fsm_benchmark_datas[5] = {0};
+	TaskHandle_t timer_task_handle = xTimerGetTimerDaemonTaskHandle();
+	TaskHandle_t default_task_handle = (TaskHandle_t)defaultTaskHandle;
+
 	// its blinky now
+	uint8_t i = 0;
 	while (1) {
 		gpio_toggle(GPIO_PIN_GREEN_LED, 1);
 		vTaskDelay(500);
@@ -229,6 +280,111 @@ static void system_init_task(void *arg) {
 				log_text(0, LOG_LVL_FATAL, "SystemInit", "failed motor calibration");
 			}
 		}
+
+		// log all of the data
+		if ((i % 2) == 0) {
+			get_nav_codegen_benchmark_data(nav_benchmark_datas);
+			for (uint8_t j = 0; j < 10; j++) {
+				log_text(0, LOG_LVL_INFO, "SystemInit", "Nav %u L: %lu, Ma: %lu, Mi: %lu, C %lu, S %llu OB %lu",
+				         j, nav_benchmark_datas[j].last, nav_benchmark_datas[j].max,
+				         nav_benchmark_datas[j].min, nav_benchmark_datas[j].count, nav_benchmark_datas[j].sum, nav_benchmark_datas[j].over_budget_count);
+
+				log_text(0, LOG_LVL_INFO, "SystemInit", "Nav %u HIST 0: %lu, 1: %lu, 2: %lu, 3 %lu, 4: %lu 5: %lu",
+				         j, nav_benchmark_datas[j].hist[0], nav_benchmark_datas[j].hist[1],
+				         nav_benchmark_datas[j].hist[2], nav_benchmark_datas[j].hist[3], nav_benchmark_datas[j].hist[4], nav_benchmark_datas[j].hist[5]);
+			}
+
+			get_fsm_benchmark_data(fsm_benchmark_datas);
+			for (uint8_t k = 0; k < 5; k++) {
+				log_text(0, LOG_LVL_INFO, "SystemInit", "FSM %u L: %lu, Ma: %lu, Mi: %lu, C %lu, S %llu OB %lu",
+				         k, fsm_benchmark_datas[k].last, fsm_benchmark_datas[k].max,
+				         fsm_benchmark_datas[k].min, fsm_benchmark_datas[k].count, fsm_benchmark_datas[k].sum, fsm_benchmark_datas[k].over_budget_count);
+
+				log_text(0, LOG_LVL_INFO, "SystemInit", "FSM %u HIST 0: %lu, 1: %lu, 2: %lu, 3 %lu, 4: %lu 5: %lu",
+				         k, fsm_benchmark_datas[k].hist[0], fsm_benchmark_datas[k].hist[1],
+				         fsm_benchmark_datas[k].hist[2], fsm_benchmark_datas[k].hist[3], fsm_benchmark_datas[k].hist[4], fsm_benchmark_datas[k].hist[5]);
+			}
+
+#ifdef ENABLE_BENCHMARK
+			for (uint8_t group = 0;
+			     group < sizeof(io_benchmark_groups) / sizeof(io_benchmark_groups[0]); group++) {
+				taskENTER_CRITICAL();
+				io_benchmark_groups[group].get_data(io_benchmark_datas);
+				taskEXIT_CRITICAL();
+				for (uint8_t point = 0; point < io_benchmark_groups[group].count; point++) {
+					if ((io_benchmark_groups[group].active_mask & (1U << point)) == 0) {
+						continue;
+					}
+					const benchmark_data_t *data = &io_benchmark_datas[point];
+					log_text(0, LOG_LVL_INFO, "SystemInit",
+					         "%s %u L: %lu, Ma: %lu, Mi: %lu, C %lu, S %llu OB %lu",
+					         io_benchmark_groups[group].name, point, data->last, data->max,
+					         data->min, data->count, data->sum, data->over_budget_count);
+					log_text(0, LOG_LVL_INFO, "SystemInit",
+					         "%s %u HIST 0: %lu, 1: %lu, 2: %lu, 3 %lu, 4: %lu 5: %lu",
+					         io_benchmark_groups[group].name, point, data->hist[0], data->hist[1],
+					         data->hist[2], data->hist[3], data->hist[4], data->hist[5]);
+				}
+			}
+#endif
+
+			// FreeRTOS runtime and stack statistics.
+			log_text(0, LOG_LVL_INFO, "SystemInit", "SysInit: TOTAL T: %lu, PERC %lu, MIN S: %lu",
+			         (unsigned long)ulTaskGetRunTimeCounter(init_task_handle),
+			         (unsigned long)ulTaskGetRunTimePercent(init_task_handle),
+			         (unsigned long)uxTaskGetStackHighWaterMark(init_task_handle));
+			log_text(0, LOG_LVL_INFO, "SystemInit", "logger: TOTAL T: %lu, PERC %lu, MIN S: %lu",
+			         (unsigned long)ulTaskGetRunTimeCounter(log_task_handle),
+			         (unsigned long)ulTaskGetRunTimePercent(log_task_handle),
+			         (unsigned long)uxTaskGetStackHighWaterMark(log_task_handle));
+			log_text(0, LOG_LVL_INFO, "SystemInit", "fsm: TOTAL T: %lu, PERC %lu, MIN S: %lu",
+			         (unsigned long)ulTaskGetRunTimeCounter(fsm_task_handle),
+			         (unsigned long)ulTaskGetRunTimePercent(fsm_task_handle),
+			         (unsigned long)uxTaskGetStackHighWaterMark(fsm_task_handle));
+			log_text(0, LOG_LVL_INFO, "SystemInit", "can tx: TOTAL T: %lu, PERC %lu, MIN S: %lu",
+			         (unsigned long)ulTaskGetRunTimeCounter(can_handler_handle_tx),
+			         (unsigned long)ulTaskGetRunTimePercent(can_handler_handle_tx),
+			         (unsigned long)uxTaskGetStackHighWaterMark(can_handler_handle_tx));
+			log_text(0, LOG_LVL_INFO, "SystemInit", "can rx: TOTAL T: %lu, PERC %lu, MIN S: %lu",
+			         (unsigned long)ulTaskGetRunTimeCounter(can_handler_handle_rx),
+			         (unsigned long)ulTaskGetRunTimePercent(can_handler_handle_rx),
+			         (unsigned long)uxTaskGetStackHighWaterMark(can_handler_handle_rx));
+			log_text(0, LOG_LVL_INFO, "SystemInit", "health: TOTAL T: %lu, PERC %lu, MIN S: %lu",
+			         (unsigned long)ulTaskGetRunTimeCounter(health_checks_task_handle),
+			         (unsigned long)ulTaskGetRunTimePercent(health_checks_task_handle),
+			         (unsigned long)uxTaskGetStackHighWaterMark(health_checks_task_handle));
+			log_text(0, LOG_LVL_INFO, "SystemInit", "movella: TOTAL T: %lu, PERC %lu, MIN S: %lu",
+			         (unsigned long)ulTaskGetRunTimeCounter(movella_task_handle),
+			         (unsigned long)ulTaskGetRunTimePercent(movella_task_handle),
+			         (unsigned long)uxTaskGetStackHighWaterMark(movella_task_handle));
+			log_text(0, LOG_LVL_INFO, "SystemInit", "ms5611: TOTAL T: %lu, PERC %lu, MIN S: %lu",
+			         (unsigned long)ulTaskGetRunTimeCounter(ms5611_task_handle),
+			         (unsigned long)ulTaskGetRunTimePercent(ms5611_task_handle),
+			         (unsigned long)uxTaskGetStackHighWaterMark(ms5611_task_handle));
+			log_text(0, LOG_LVL_INFO, "SystemInit", "ad: TOTAL T: %lu, PERC %lu, MIN S: %lu",
+			         (unsigned long)ulTaskGetRunTimeCounter(ad_breakout_task_handle),
+			         (unsigned long)ulTaskGetRunTimePercent(ad_breakout_task_handle),
+			         (unsigned long)uxTaskGetStackHighWaterMark(ad_breakout_task_handle));
+			log_text(0, LOG_LVL_INFO, "SystemInit", "telem: TOTAL T: %lu, PERC %lu, MIN S: %lu",
+			         (unsigned long)ulTaskGetRunTimeCounter(telem_task_handle),
+			         (unsigned long)ulTaskGetRunTimePercent(telem_task_handle),
+			         (unsigned long)uxTaskGetStackHighWaterMark(telem_task_handle));
+			log_text(0, LOG_LVL_INFO, "SystemInit", "Tmr Svc: TOTAL T: %lu, PERC %lu, MIN S: %lu",
+			         (unsigned long)ulTaskGetRunTimeCounter(timer_task_handle),
+			         (unsigned long)ulTaskGetRunTimePercent(timer_task_handle),
+			         (unsigned long)uxTaskGetStackHighWaterMark(timer_task_handle));
+			log_text(0, LOG_LVL_INFO, "SystemInit",
+			         "defaultTask: TOTAL T: %lu, PERC %lu, MIN S: %lu",
+			         (unsigned long)ulTaskGetRunTimeCounter(default_task_handle),
+			         (unsigned long)ulTaskGetRunTimePercent(default_task_handle),
+			         (unsigned long)uxTaskGetStackHighWaterMark(default_task_handle));
+
+			log_text(0, LOG_LVL_INFO, "SystemInit", "IDLE: TOTAL T: %lu, PERC %lu, # TASK: %lu",
+			         (unsigned long)ulTaskGetIdleRunTimeCounter(),
+			         (unsigned long)ulTaskGetIdleRunTimePercent(), uxTaskGetNumberOfTasks());
+			i = 0;
+		}
+		i++;
 	}
 }
 

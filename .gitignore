@@ -13,3 +13,4 @@ build
 mx.scratch
 scripts/clang-format-*
 compile_commands.json
+Scripts/*
