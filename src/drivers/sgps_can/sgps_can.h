@@ -1,24 +1,24 @@
 #ifndef SGPS_CAN_H
 #define SGPS_CAN_H
 
-#include <stdint.h>
 #include "rocketlib.h"
+#include <stdint.h>
 
 #include "application/can_handler/can_handler.h"
-#include "drivers/timer/timer.h"
 #include "common/math/math.h"
-
+#include "drivers/timer/timer.h"
 
 /**
  * @brief enum for gps direction type sent over CAN in uint8_t
- * @note for longitude direction it should only be E or W, for latitude direction it should be N or S
+ * @note for longitude direction it should only be E or W, for latitude direction it should be N or
+ * S
  */
 typedef enum {
-    N = 78,
-    S = 83,
-    E = 69,
-    W = 87
-}gps_direction_t;
+	N = 78,
+	S = 83,
+	E = 69,
+	W = 87
+} gps_direction_t;
 
 /**
  * @brief Structure to hold GPS longitude data
@@ -28,7 +28,7 @@ typedef struct {
 	uint8_t lon_degrees;
 	uint8_t lon_minutes;
 	uint16_t lon_dminutes_h;
-    gps_direction_t lon_dir;
+	gps_direction_t lon_dir;
 } gps_longitude_data_t;
 
 /**
@@ -39,7 +39,7 @@ typedef struct {
 	uint8_t lat_degrees;
 	uint8_t lat_minutes;
 	uint16_t lat_dminutes_h;
-    gps_direction_t lat_dir;
+	gps_direction_t lat_dir;
 } gps_latitude_data_t;
 
 /**
@@ -47,15 +47,15 @@ typedef struct {
  * @note this is the gps' own time not of the canard board
  */
 typedef struct {
-    uint8_t utc_hours;
-    uint8_t utc_minutes;
-    uint8_t utc_seconds;
-    uint8_t utc_dseconds;
+	uint8_t utc_hours;
+	uint8_t utc_minutes;
+	uint8_t utc_seconds;
+	uint8_t utc_dseconds;
 } gps_utc_time_t;
 
-
-/** 
- * @brief Initializes the CAN sensor driver and registers up the necessary callbacks for handling incoming CAN messages related to sensors.
+/**
+ * @brief Initializes the CAN sensor driver and registers up the necessary callbacks for handling
+ * incoming CAN messages related to sensors.
  * @return status of the operation
  */
 w_status_t sgps_can_init(void);
@@ -72,7 +72,8 @@ w_status_t can_get_IIS2MDC(vector3d_t *mag_data, uint32_t *timestamp_ms);
  * @brief reads the latest gps UTC time received over CAN
  * @param[out] utc_time_data  outputs the GPS UTC time data
  * @param[out] timestamp_ms  outputs the timestamp of when we first recived the message over CAN
- * @note the utc_time_data gives out the time from the gps board while the timestamp is the time of the board that this function is running off
+ * @note the utc_time_data gives out the time from the gps board while the timestamp is the time of
+ * the board that this function is running off
  * @return status of the operation
  */
 w_status_t can_get_gps_utc_time(gps_utc_time_t *utc_time_data, uint32_t *timestamp_ms);
@@ -98,7 +99,7 @@ w_status_t can_get_gps_longitude(gps_longitude_data_t *longitude, uint32_t *time
  * @param[out] altitude outputs gps altitude
  * @param[out] daltitude  outputs the gps deci-altitude
  * @param[out] timestamp_ms  outputs the timestamp of when we first recived the message over CAN
- * @note there is lacking documentation on the daltitude data 
+ * @note there is lacking documentation on the daltitude data
  * @return status of the operation
  */
 w_status_t can_get_gps_altitude(uint32_t *altitude, uint8_t *daltitude, uint32_t *timestamp_ms);
@@ -109,7 +110,7 @@ w_status_t can_get_gps_altitude(uint32_t *altitude, uint8_t *daltitude, uint32_t
  * @param[out] quality outputs the quality of the GPS fix
  * @param[out] timestamp_ms outputs the timestamp of when we first recived the message over CAN
  * @return status of the operation
- */ 
+ */
 w_status_t can_get_gps_info(uint8_t *num_sat, uint8_t *quality, uint32_t *timestamp_ms);
 
 /**
@@ -119,5 +120,6 @@ w_status_t can_get_gps_info(uint8_t *num_sat, uint8_t *quality, uint32_t *timest
  * @param[out] timestamp_ms outputs the timestamp of when we first recived the message over CAN
  * @return status of the operation
  */
-w_status_t can_get_ms5611(float32_t *baro_pressure_pa, float32_t *baro_temp_deg, uint32_t *timestamp_ms);
+w_status_t can_get_ms5611(float32_t *baro_pressure_pa, float32_t *baro_temp_deg,
+                          uint32_t *timestamp_ms);
 #endif
