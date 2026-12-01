@@ -6,9 +6,9 @@
 #include <string.h>
 // Include headers for structs used in log_data_container_t
 #include "application/health_checks/health_checks.h"
+#include "application/logging_formatter/logging_formatter.h"
 #include "application/sensor_handler/sensor_handler.h"
 #include "common/gnc/gnc_types.h"
-#include "application/logging_formatter/logging_formatter.h"
 #include "drivers/altimu-10/altimu-10.h"
 #include "log_definitions.h"
 #include "stm32h7xx_hal.h"
@@ -20,12 +20,8 @@
  */
 #define LOG_BUFFER_SIZE (32768 - 12)
 // #define LOG_BUFFER_SIZE 16384
-/* Size of each message region in error buffers (bytes) */
-#define MAX_ERROR_MSG_LENGTH 32
 /* Max number of arguments to LOG_ERROR, each stored in a 4-byte slot */
-#define MAX_LOG_ERROR_ARGS 5
-/* Size of the argument region in each error message (bytes) */
-#define LOG_ERROR_VARIADIC_ARGUMENTS_LENGTH (MAX_LOG_ERROR_ARGS * sizeof(uint32_t))
+#define MAX_LOG_ERROR_ARGS 4
 /* Size of each message region in text buffers (bytes) */
 #define MAX_TEXT_MSG_LENGTH 128
 /**
@@ -33,15 +29,11 @@
  * If changing this value, make sure to update it in scripts/logparse.py too!
  */
 #define MAX_DATA_MSG_LENGTH 32
-/* Number of message regions in a single error buffer */
-#define ERROR_MSGS_PER_BUFFER (LOG_BUFFER_SIZE / MAX_ERROR_MSG_LENGTH)
 /* Number of message regions in a single text buffer */
 #define TEXT_MSGS_PER_BUFFER (LOG_BUFFER_SIZE / MAX_TEXT_MSG_LENGTH)
 /* Number of message regions in a single data buffer */
 #define DATA_MSGS_PER_BUFFER (LOG_BUFFER_SIZE / MAX_DATA_MSG_LENGTH)
 
-/* Number of error log buffers <-- PLACEHOLDER VALUE, NEEDS REVIEWING */
-#define NUM_ERROR_LOG_BUFFERS 1
 /* Number of text log buffers */
 #define NUM_TEXT_LOG_BUFFERS 2
 /* Number of data log buffers */
@@ -103,7 +95,9 @@ typedef enum {
 
 	LOG_TYPE_AD_BREAKOUT = M(0x0b),
 
-	LOG_TYPE_SERVO_MOTOR = M(0x0c)
+	LOG_TYPE_SERVO_MOTOR = M(0x0c),
+
+	LOG_TYPE_ERROR = M(0x0d)
 
 	// Insert new types above this line in the format:
 	// LOG_TYPE_XXX = M(unique_small_integer),
@@ -217,6 +211,16 @@ typedef union __attribute__((packed)) {
 		float motor_temperature; // C
 	} servo_motor;
 
+	// LOG_TYPE_ERROR (special case written by log_error(); use the LOG_ERROR macro):
+	struct __attribute__((packed)) {
+		log_error_id_t log_error_id;
+		log_task_id_t log_task_id;
+		log_file_id_t log_file_id;
+		uint16_t line_number;
+		uint16_t counter; // number of times this error was logged (repeats are aggregated)
+		uint32_t args[MAX_LOG_ERROR_ARGS];
+	} error;
+
 } log_data_container_t;
 
 /**
@@ -227,7 +231,7 @@ typedef union __attribute__((packed)) {
 typedef struct {
 	uint16_t last_logged_version; // version of the buffer at write time
 	uint16_t last_logged_msg_num; // index of the message region (record slot) within that buffer
-	uint8_t last_logged_buffer; // index into the error buffer array that holds the record
+	uint8_t last_logged_buffer; // index into the data buffer array that holds the record
 } log_error_site_t;
 
 // MAX_DATA_MSG_LENGTH includes type and timestamp (8 bytes)
@@ -305,12 +309,12 @@ static inline uint32_t log_error_arg_f32(float f) {
 	    default: log_error_arg_u32)(x)
 
 // Pad the argument list with zeros so there are always MAX_LOG_ERROR_ARGS slots
-#define LOG_ERROR_PACK(zero_parameter_case_slot, a, b, c, d, e, ...)                               \
-	{LOG_ERROR_ARG(a), LOG_ERROR_ARG(b), LOG_ERROR_ARG(c), LOG_ERROR_ARG(d), LOG_ERROR_ARG(e)}
+#define LOG_ERROR_PACK(zero_parameter_case_slot, a, b, c, d, ...)                                  \
+	{LOG_ERROR_ARG(a), LOG_ERROR_ARG(b), LOG_ERROR_ARG(c), LOG_ERROR_ARG(d)}
 /**
- * @brief Log a message in an encoded form to the error log file.
+ * @brief Log a message in an encoded form (LOG_TYPE_ERROR) to the data log file.
  * 		  Requires #DEFINE LOG_FILE_ID at the top of the file
- * 		  Accepts up to MAX_LOG_ERROR_ARGS (5) arguments of up to 4 bytes each
+ * 		  Accepts up to MAX_LOG_ERROR_ARGS (4) arguments of up to 4 bytes each
  * 		  (ints, uints, chars, bools are stored as uint32_t; floats, doubles are stored as a
  * 		  32-bit float).
  *
@@ -323,10 +327,10 @@ static inline uint32_t log_error_arg_f32(float f) {
 	({                                                                                             \
 		static log_error_site_t this_site = {0};                                                   \
 		STATIC_ASSERT(sizeof((double[]){0, ##__VA_ARGS__}) <=                                      \
-		                  (1 + MAX_LOG_ERROR_ARGS) * sizeof(double),                              \
-		              "LOG_ERROR takes at most 5 arguments");                                      \
-		const uint32_t log_error_args_[MAX_LOG_ERROR_ARGS] =                                      \
-			LOG_ERROR_PACK(0, ##__VA_ARGS__, 0, 0, 0, 0, 0, 0);                                    \
+		                  (1 + MAX_LOG_ERROR_ARGS) * sizeof(double),                               \
+		              "LOG_ERROR takes at most 4 arguments");                                      \
+		const uint32_t log_error_args_[MAX_LOG_ERROR_ARGS] =                                       \
+			LOG_ERROR_PACK(0, ##__VA_ARGS__, 0, 0, 0, 0, 0);                                       \
 		log_error(&this_site, timeout, LOG_FILE_ID, __LINE__, error_id, log_error_args_);          \
 	})
 

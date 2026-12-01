@@ -83,6 +83,13 @@ FORMATS = {
         "angle", "curr", "temp",
     ]),
 
+    # Written by LOG_ERROR. args are raw 4-byte slots (uint32 or float32 bits); decode with log dictionary
+    M(0x0D): Spec("error", "<HBBHHLLLL",
+    [
+        "error_id", "task_id", "file_id", "line", "counter",
+        "arg0", "arg1", "arg2", "arg3",
+    ]),
+
     # Insert new types above this line in the format:
     # M(unique_small_integer): Spec(name, format, [field, ...]),
 }

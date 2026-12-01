@@ -14,7 +14,7 @@ EVENT(enum_name, event_id, num_args, message)
 
 - `enum_name`: Identifier used in code. The generated enum name is prefixed with `LOG_ERROR_`.
 - `event_id`: 16-bit hexadecimal ID. The high byte is the source file ID; the low byte is the event code.
-- `num_args`: Number of format arguments in the message.
+- `num_args`: Number of format arguments in the message (max 4).
 - `message`: `printf`-style message string.
 
 ```text
