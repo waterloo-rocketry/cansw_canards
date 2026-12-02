@@ -97,8 +97,8 @@ w_status_t watchdog_kick(void) {
 			// log a message every second
 			// this could only be called at less than 10Hz
 			static uint32_t last_log_ms = 0;
-			if ((uint32_t)(current_time_ms - last_log_ms) == TASK_DELAY_MS) {
-				log_text(0, LOG_LVL_INFO, "watchdog", "Kick recieved %s, time=%lu",
+			if ((uint32_t)(current_time_ms - last_log_ms) >= TASK_DELAY_MS) {
+				log_text(0, LOG_LVL_INFO, "watchdog", "Kick received %s, time=%lu",
 				         pcTaskGetName(current_task), (unsigned long)current_time_ms);
 				last_log_ms = current_time_ms;
 			}
@@ -139,7 +139,7 @@ w_status_t watchdog_register_task(TaskHandle_t task_handle, uint32_t timeout_tic
 
 	num_watchdog_tasks++; // increment the watchdog task count for future ref
 
-	log_text(0, LOG_LVL_INFO, "watchdog", "YIPPIE SUCCESSFULLY Registered task %s",
+	log_text(0, LOG_LVL_INFO, "watchdog", "Successfully registered task %s",
 	         pcTaskGetName(task_handle));
 
 	return status;
@@ -182,7 +182,7 @@ uint32_t check_watchdog_tasks(void) {
 			if (can_handler_transmit(&msg) != W_SUCCESS) {
 				log_text(0, LOG_LVL_WARN, "health", "CAN send failure for watchdog timeout msg");
 			}
-			log_text(0, LOG_LVL_WARN, "OH NO health_checks", "task timeout: %s", task_name);
+			log_text(0, LOG_LVL_WARN, "health_checks", "task timeout: %s", task_name);
 			status_bitfield |= 1 << E_WATCHDOG_TIMEOUT_OFFSET;
 		}
 
