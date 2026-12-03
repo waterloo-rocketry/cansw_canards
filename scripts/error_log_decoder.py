@@ -37,13 +37,9 @@ float_plac = "fFgGeE"
 Error = namedtuple("Error", ["num_args", "message"])
 
 
-# Byte size of each log / buffer flush
+# Byte size of each log / read
 ERR_LOG_SIZE = 32
-ERR_CHUNK_SIZE = 32768
-ERR_LOG_NUM_RECORDS = ERR_CHUNK_SIZE // ERR_LOG_SIZE
-# Irrelevant bytes
-ERR_STARTING_OFFSET = 10
-ERR_ENDING_OFFSET = 2
+ERR_READ_SIZE = 32768
 
 
 
@@ -115,23 +111,15 @@ def read_err_file(args, error_dict, file_dict, task_dict):
    with open(args.logs_err, "rb") as file:
 
 
-       # Read one 32768-byte chunk at a time until end of file
-       for data in iter(lambda: file.read(ERR_CHUNK_SIZE), b""):
+       # Read records from the extracted payload until end of file
+       for data in iter(lambda: file.read(ERR_READ_SIZE), b""):
+           remainder = len(data) % ERR_LOG_SIZE
+           if remainder:
+               print(f"WARN: Incomplete record in {args.logs_err}, skipping "
+                     f"{remainder} trailing byte(s).", file=sys.stderr)
+               data = data[:-remainder]
 
-
-           # If partial record encountered, print warning
-           # and decode without offsetting the end of the chunk, which may contain a partial record
-           if (len(data) < ERR_CHUNK_SIZE):
-               print(f"WARN: Incomplete chunk read from {args.logs_err}, only {len(data)} bytes instead of {ERR_CHUNK_SIZE}.", file=sys.stderr)
-               print(f"Skipping the partial record.", file=sys.stderr)
-               data = data[ERR_STARTING_OFFSET:]
-           else:
-               # Store data relevant to error logs in bytes object
-               data = data[ERR_STARTING_OFFSET:ERR_CHUNK_SIZE - ERR_ENDING_OFFSET]
-
-
-           # Read one 32-byte record at a time until end of 32768-byte chunk
-           for i in range(0, len(data) - ERR_LOG_SIZE + 1, ERR_LOG_SIZE):
+           for i in range(0, len(data), ERR_LOG_SIZE):
                record = data[i:i + ERR_LOG_SIZE]
 
 

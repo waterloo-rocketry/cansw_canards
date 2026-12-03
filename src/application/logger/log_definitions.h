@@ -11,7 +11,7 @@ typedef enum __attribute__((packed)) {
 	LOG_ERROR_MAX_SIZE = 0xffff
 } log_error_id_t;
 
-STATIC_ASSERT(sizeof(log_error_id_t) == 2, "log_file_error_t must be 2 bytes");
+STATIC_ASSERT(sizeof(log_error_id_t) == 2, "log_error_id_t must be 2 bytes");
 /* END GENERATED ERROR ENUM */
 
 /* BEGIN GENERATED FILE ENUM */
@@ -68,5 +68,7 @@ typedef enum __attribute__((packed)) {
 	LOG_TASK_MAX_SIZE = 0xff
 } log_task_id_t;
 
-STATIC_ASSERT(sizeof(log_task_id_t) <= 1, "log_task_id_t must be at 1 byte");
+STATIC_ASSERT(sizeof(log_task_id_t) == 1, "log_task_id_t must be 1 byte");
+/* END GENERATED TASK ENUM */
+
 #endif
