@@ -52,4 +52,10 @@ When adding a task, give it a unique ID and assign its generated enum to the tas
 ## Scripts
 
 - `run_get_def.py` generates `log_definitions.h` from the three definition files.
-- `error_log_decoder.py` decodes a binary error log using the definition files. Pass the log path and this folder's `log_errors.def` with `--events_def`; use `--files_def` or `--tasks_def` to override their defaults.
+```c
+python3 run_get_def.py
+```
+- `error_log_decoder.py` decodes a binary error log using the definition files. Note: Include the file path inside of the file name if required. 
+```c
+python3 error_log_decoder.py [file name]
+```
