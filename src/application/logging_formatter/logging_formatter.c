@@ -1,7 +1,8 @@
 #include "application/logging_formatter/logging_formatter.h"
 #include "application/health_checks/health_checks.h"
 #include "application/logger/log.h"
-#include "common/common.h"
+#include "common/system_common.h"
+#include "rocketlib.h"
 #include <inttypes.h>
 
 #define CHUNK_SIZE 8192U
@@ -32,7 +33,7 @@ typedef struct {
 } logging_formatter_buffer_t;
 
 static logging_formatter_health_t logging_formatter_health = {0};
-static logging_formatter_buffer_t formatter_buffer;
+static logging_formatter_buffer_t formatter_buffer PERIPHERAL_ACCESSIBLE_MEMORY_BSS;
 
 static const uint8_t HEADER[4] = {67, 107, 207, 255};
 
@@ -93,7 +94,8 @@ w_status_t logging_formatter_init(void) {
 	formatter_buffer.file_instance_count = 0;
 	logging_formatter_health.types_created = 0;
 
-	uint8_t init_buffer[BLOCKSIZE] = {0};
+	static uint8_t init_buffer[BLOCKSIZE] PERIPHERAL_ACCESSIBLE_MEMORY_BSS = {0};
+	memset(init_buffer, 0, sizeof(init_buffer));
 
 	// first 64 blocks are reserved
 	chunk_num = 1;
