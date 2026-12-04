@@ -4,7 +4,7 @@ Two Python scripts for working with SD cards written raw by the logging firmware
 
 | Script | What it does |
 |---|---|
-| `sd_extract.py` | Reads the card, checks each 32 KiB chunk's header and CRC, and rebuilds the logged files. Read-only. |
+| `sd_extract.py` | Reads the card, checks each 8 KiB chunk's header and CRC, and rebuilds the logged files. Read-only. |
 | `sd_erase.py` | Overwrites every chunk that contains data with zeros, so the card is ready for a new flight. **Destroys data.** |
 
 Both need only Python 3 (no extra packages) and work on macOS, Windows and Linux. They open the card as a raw device, so they must run with admin rights: `sudo` on macOS and Linux, an Administrator terminal on Windows.
@@ -62,15 +62,15 @@ The script never writes to the card. It saves the rebuilt files in the folder gi
 
 ### Chunk format it expects
 
-The card is read in 32768-byte chunks. Chunk 0 is reserved by the firmware and skipped. All multi-byte fields are big-endian.
+The card is read in 8192-byte (8 KiB) chunks. Chunk 0 (the first 8 KiB) is reserved by the firmware and skipped; use `--first-chunk` if the firmware reserves more. All multi-byte fields are big-endian.
 
 | Bytes | Contents |
 |---|---|
 | 0–3 | Constant header `43 6B CF FF` |
 | 4–5 | Top 13 bits: file identifier (one per boot). Low 3 bits: data type (0 DATA, 1 ERROR, 2 TEXT) |
 | 6–9 | 32-bit index of this chunk within its file (0, 1, 2, …) |
-| 10–32765 | Payload (32756 bytes) |
-| 32766–32767 | CRC-16/MODBUS over bytes 0–32765, high byte first |
+| 10–8189 | Payload (8180 bytes) |
+| 8190–8191 | CRC-16/MODBUS over bytes 0–8189, high byte first |
 
 The CRC is CRC-16/MODBUS: polynomial `0xA001` (reflected), start value `0xFFFF`, no final XOR. It is the same CRC the firmware computes.
 
@@ -83,14 +83,14 @@ file_<identifier>_<TYPE>.bin     (DATA and ERROR)
 file_<identifier>_<TYPE>.txt     (TEXT, with trailing zero padding removed)
 ```
 
-**DATA files keep records aligned.** Each DATA payload holds 1023 whole 32-byte records (32736 bytes) followed by 20 bytes of padding. The script drops that padding from every chunk, so a DATA file is one continuous run of 32-byte records that a parser can read at a fixed 32-byte stride. If the record size changes in the firmware, pass the new size with `--data-record-size`. ERROR payloads are written as they are.
+**DATA files keep records aligned.** Each DATA payload holds 255 whole 32-byte records (8160 bytes) followed by 20 bytes of padding. The script drops that padding from every chunk, so a DATA file is one continuous run of 32-byte records that a parser can read at a fixed 32-byte stride. If the record size changes in the firmware, pass the new size with `--data-record-size`. ERROR payloads are written as they are.
 
 At the end the script prints a summary:
 
 ```
 Card size: 15931539456 bytes (14.84 GiB)
 
-Read 40 chunks (from chunk 1, stopped after 32 blank chunks in a row): 8 good, 0 bad CRC, 0 wrong header, 32 blank
+Read 136 chunks (from chunk 1, stopped after 128 blank chunks in a row): 8 good, 0 bad CRC, 0 wrong header, 128 blank
 
 Writing 1 file(s) to sd_files/
   file_0000_TEXT.txt               8 chunk(s)      12345 bytes
@@ -117,9 +117,10 @@ The script finds the card's exact size first, so a read error partway through th
 | `-o DIR`, `--out DIR` | `sd_files` | Output folder |
 | `--data-record-size N` | `32` | Size of one DATA record. Each DATA payload is trimmed to whole records. `0` keeps the full payload, padding included |
 | `--keep-bad` | off | Also include chunks that fail the CRC |
-| `--stop-after-blank N` | `32` | Stop after N blank chunks in a row (1 MiB). `0` reads the whole card |
+| `--stop-after-blank N` | `128` | Stop after N blank chunks in a row (1 MiB). `0` reads the whole card |
+| `--first-chunk N` | `1` | First chunk to read; earlier chunks are reserved. Use `4` if the firmware reserves the first 32 KiB |
 | `--crc-start N` | `0` | First byte the CRC covers. Use `10` for cards written by older firmware that CRC'd the payload only |
-| `--crc-zero-pad N` | `0` | Old firmware only: the CRC covered N bytes past byte 32765 that the footer then overwrote |
+| `--crc-zero-pad N` | `0` | Old firmware only: the CRC covered N bytes past byte 8189 that the footer then overwrote |
 | `--crc-order big\|little` | `big` | Byte order of the stored CRC |
 
 If **every** CRC fails, the script tests the likely CRC settings and prints the options that match, for example:
