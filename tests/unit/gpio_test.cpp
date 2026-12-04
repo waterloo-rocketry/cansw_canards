@@ -12,6 +12,9 @@ extern "C" {
 
 DEFINE_FFF_GLOBALS;
 
+static gpio_isr_callback_t g_test_isr_map[MAX_GPIO_INTERRUPTS + 1] = {0};
+void test_isr(void) {}
+
 // Test fixture for GPIO tests
 class GpioTest : public ::testing::Test {
 protected:
@@ -23,6 +26,11 @@ protected:
         RESET_FAKE(xSemaphoreTake);
         RESET_FAKE(xSemaphoreGive);
         FFF_RESET_HISTORY();
+
+        // link all of the callbacks to a single isr
+        for (uint8_t i = 0 ; i < (MAX_GPIO_INTERRUPTS + 1); ++i) {
+            g_test_isr_map[i] = test_isr;
+        }
     }
 
     void TearDown() override {}
@@ -203,4 +211,43 @@ TEST_F(GpioTest, ToggleInvalidPinReturnsError) {
     // Assert
     EXPECT_EQ(status, W_INVALID_PARAM); // Ensure invalid pin returns error
     EXPECT_EQ(HAL_GPIO_TogglePin_fake.call_count, 0); // Ensure HAL toggle not called
+}
+
+TEST_F(GpioTest, RegisterISRSuccess) {
+    // Act
+    w_status_t status = gpio_register_interrupt_callback(g_test_isr_map[0], 0);
+
+    // Assert
+    EXPECT_EQ(status, W_SUCCESS);
+}
+
+TEST_F(GpioTest, RegisterISRFailNullPtr) {
+    // Act
+    w_status_t status = gpio_register_interrupt_callback(NULL, 0);
+
+    // Assert
+    EXPECT_EQ(status, W_INVALID_PARAM);
+}
+
+TEST_F(GpioTest, RegisterISRFailTooManyRegisters) {
+    // Act
+    // TODO: change depending on number of GPIO pin to register
+    // make sure the errors occur at the right times
+    w_status_t status = W_SUCCESS;
+    for (uint8_t i = 0; i < MAX_GPIO_INTERRUPTS; ++i) {
+        status = gpio_register_interrupt_callback(g_test_isr_map[i], i);
+        EXPECT_EQ(status, W_SUCCESS);
+    }
+    
+    status = gpio_register_interrupt_callback(g_test_isr_map[MAX_GPIO_INTERRUPTS], MAX_GPIO_INTERRUPTS);
+    EXPECT_EQ(status, W_FAILURE);
+}
+
+TEST_F(GpioTest, RegisterISRFailSameRegister) {
+    // Act
+    // make sure the errors occur at the right times
+    w_status_t status = gpio_register_interrupt_callback(g_test_isr_map[0], 0);
+    EXPECT_EQ(status, W_SUCCESS);
+    status = gpio_register_interrupt_callback(g_test_isr_map[1], 0);
+    EXPECT_EQ(status, W_INVALID_PARAM);
 }
