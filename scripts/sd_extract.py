@@ -1,19 +1,21 @@
 #!/usr/bin/env python3
-"""Extract logged files from a raw SD card written by logging_formatter.c.
+"""Extract logged files from a raw SD card written by logging_formatter.c
+with 8 KiB (8192-byte) chunks.
 Read-only: never writes to the card.
 
-Chunk layout (CHUNK_SIZE = 32768 bytes, multi-byte fields big-endian),
+Chunk layout (CHUNK_SIZE = 8192 bytes, multi-byte fields big-endian),
 matching logging_formatting_write():
 
     bytes 0-3        constant header 0x43 0x6B 0xCF 0xFF
     bytes 4-5        bits 15..3 = 13-bit file identifier (one per boot)
                      bits  2..0 = data type (0 DATA, 1 ERROR, 2 TEXT)
     bytes 6-9        32-bit chunk index within the file (0, 1, 2, ...)
-    bytes 10-32765   payload (32756 bytes)
-    bytes 32766-7    CRC-16/MODBUS of bytes 0-32765 (header + payload),
+    bytes 10-8189    payload (8180 bytes)
+    bytes 8190-8191  CRC-16/MODBUS of bytes 0-8189 (header + payload),
                      high byte first
 
-Chunk 0 is reserved by the firmware and is skipped.
+Chunks before --first-chunk (default 1, i.e. byte 8192) are reserved by the
+firmware and skipped.
 Chunks with the same (identifier, type) are joined in chunk-index order into
 file_<identifier>_<TYPE>.bin (.err for ERROR, .txt for TEXT). ERROR chunks
 contain a full zero-filled buffer even when only some records were written.
@@ -21,7 +23,7 @@ Like DATA extraction with 32-byte records, the .err output keeps every complete
 record slot (including unused zero-filled slots) and omits the 20-byte
 incomplete tail in each chunk.
 
-DATA payloads hold whole 32-byte records (1023 x 32 = 32736 bytes) followed by
+DATA payloads hold whole 32-byte records (255 x 32 = 8160 bytes) followed by
 20 bytes of padding; the padding is removed so records stay aligned across
 chunks. TEXT files have trailing zero padding removed.
 
@@ -42,11 +44,12 @@ Options:
                          whole payload, padding included)
     --crc-start N        first byte the CRC covers (default 0 = header + payload;
                          10 for old firmware that CRC'd the payload only)
-    --crc-zero-pad N     the firmware CRC'd N bytes past byte 32765 that the
+    --crc-zero-pad N     the firmware CRC'd N bytes past byte 8189 that the
                          footer then overwrote; assume they were zero
     --crc-order big|little   byte order of the stored CRC (default big)
+    --first-chunk N      first chunk to read (default 1 = byte 8192)
     --keep-bad           also write chunks that fail the CRC
-    --stop-after-blank N stop after N consecutive blank chunks (default 32,
+    --stop-after-blank N stop after N consecutive blank chunks (default 128 = 1 MiB,
                          0 = read the whole card)
 """
 import argparse
@@ -54,13 +57,13 @@ import os
 import stat
 import sys
 
-CHUNK_SIZE = 32768
+CHUNK_SIZE = 8192
 HEADER = bytes([0x43, 0x6B, 0xCF, 0xFF])
 PAYLOAD_START = 10
 CRC_SIZE = 2
-PAYLOAD_END = CHUNK_SIZE - CRC_SIZE          # 32766
-PAYLOAD_SIZE = PAYLOAD_END - PAYLOAD_START   # 32756
-FIRST_CHUNK = 1                              # chunk 0 is reserved
+PAYLOAD_END = CHUNK_SIZE - CRC_SIZE          # 8190
+PAYLOAD_SIZE = PAYLOAD_END - PAYLOAD_START   # 8180
+FIRST_CHUNK = 1                              # default; chunk 0 is reserved
 TYPE_DATA, TYPE_ERROR, TYPE_TEXT = 0, 1, 2
 TYPE_NAMES = {TYPE_DATA: "DATA", TYPE_ERROR: "ERROR", TYPE_TEXT: "TEXT"}
 ERROR_RECORD_SIZE = 32
@@ -231,11 +234,14 @@ def main() -> int:
     p.add_argument("--crc-start", type=int, default=0,
                    help="first byte covered by the CRC (default 0; 10 for old firmware)")
     p.add_argument("--crc-zero-pad", type=int, default=0,
-                   help="zero bytes the firmware CRC'd after byte 32765 (default 0)")
+                   help="zero bytes the firmware CRC'd after byte 8189 (default 0)")
     p.add_argument("--crc-order", choices=["big", "little"], default="big",
                    help="byte order of the stored CRC (default big)")
+    p.add_argument("--first-chunk", type=int, default=FIRST_CHUNK, metavar="N",
+                   help="first chunk to read; earlier chunks are reserved (default 1 = byte 8192; "
+                        "use 4 if the firmware still reserves the first 32 KiB)")
     p.add_argument("--keep-bad", action="store_true", help="include chunks that fail the CRC")
-    p.add_argument("--stop-after-blank", type=int, default=32, metavar="N",
+    p.add_argument("--stop-after-blank", type=int, default=128, metavar="N",
                    help="stop after N consecutive blank chunks (0 = read whole card)")
     args = p.parse_args()
 
@@ -273,7 +279,7 @@ def main() -> int:
 
         # Pass 1: find every chunk and remember where it is.
         blank_run = 0
-        chunk_no = FIRST_CHUNK
+        chunk_no = args.first_chunk
         try:
             while True:
                 chunk = read_chunk(dev, chunk_no, size)
@@ -328,7 +334,7 @@ def main() -> int:
 
         how = (f"stopped after {args.stop_after_blank} blank chunks in a row"
                if stopped_early else "reached the end of the card")
-        print(f"\nRead {stats['read']} chunks (from chunk {FIRST_CHUNK}, {how}): "
+        print(f"\nRead {stats['read']} chunks (from chunk {args.first_chunk}, {how}): "
               f"{stats['good']} good, {stats['bad_crc']} bad CRC, "
               f"{stats['bad_header']} wrong header, {stats['blank']} blank")
 
