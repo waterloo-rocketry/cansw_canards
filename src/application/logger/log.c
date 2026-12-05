@@ -20,12 +20,27 @@
 // number of times to try writing a log message in case fails once
 #define DATA_WRITE_TRY_COUNT 50
 #define TEXT_WRITE_TRY_COUNT 20
+#define ERROR_WRITE_TRY_COUNT 20
 
 static const uint32_t MAX_TXT_LOGGING_PERIOD_MS = 120000; // 2 min
+
+// Force-flush period for a partially filled error buffer, by flight state
+static const uint32_t MAX_ERROR_LOGGING_PERIOD_MS[] = {
+	[STATE_IDLE] = -1,
+	[STATE_PAD_FILTER] = -1,
+	[STATE_PAD_NAV] = 10000,
+	[STATE_BOOST] = 10000,
+	[STATE_ACT_ALLOWED] = 10000,
+	[STATE_RECOVERY] = -1,
+	[STATE_SLEEPY] = -1,
+	[STATE_ERROR] = -1,
+};
+
 static const uint32_t MAX_ERROR_LOGGING_DUPLICATION_PERIOD_MS = 1000; // 1 sec
 
 static formatter_file_ctx_t text_ctx = {0};
 static formatter_file_ctx_t data_ctx = {0};
+static formatter_file_ctx_t error_ctx = {0};
 
 typedef struct {
 	uint8_t data[LOG_BUFFER_SIZE];
@@ -36,15 +51,17 @@ typedef struct {
 	bool is_full;
 } log_buffer_t;
 
-/**
- * Layout of one message region in a data buffer, as written by log_data_write_to_region().
- * Used to read back a previous LOG_TYPE_ERROR message for aggregation.
- */
-typedef struct __attribute__((packed)) {
-	uint32_t type;
+typedef struct {
 	uint32_t timestamp;
-	log_data_container_t data;
-} log_data_msg_t;
+	log_error_id_t log_error_id;
+	log_task_id_t log_task_id;
+	log_file_id_t log_file_id;
+	uint16_t line_number;
+	uint16_t counter;
+	uint32_t args[MAX_LOG_ERROR_ARGS];
+} log_error_msg_t;
+
+STATIC_ASSERT(sizeof(log_error_msg_t) == MAX_ERROR_MSG_LENGTH, "Struct size must be 32 bytes");
 
 /**
  * A collection of status variables describing the current health of the logger module.
@@ -77,6 +94,16 @@ typedef struct {
 	bool init_fs_create_write_failed; // SD file create/write failed during init
 } logger_health_t;
 
+// log_error buffers
+static log_buffer_t log_error_buffers[NUM_ERROR_LOG_BUFFERS];
+static uint16_t current_error_buf_versions[NUM_ERROR_LOG_BUFFERS] = {
+	[0 ... NUM_ERROR_LOG_BUFFERS - 1] = 1
+};
+static uint32_t last_error_buffer_flush = 0;
+static uint8_t current_error_buf_num = 0;
+static SemaphoreHandle_t log_error_write_mutex = NULL;
+static QueueHandle_t error_buffers_queue = NULL;
+
 // log_text buffers
 static log_buffer_t log_text_buffers[NUM_TEXT_LOG_BUFFERS];
 static uint32_t current_text_buf_num = 0;
@@ -86,12 +113,6 @@ static QueueHandle_t text_buffers_queue = NULL;
 // log_data_buffers
 static log_buffer_t log_data_buffers[NUM_DATA_LOG_BUFFERS];
 static uint32_t current_data_buf_num = 0;
-// Incremented each time a data buffer is marked full, so log_error() can tell whether a call
-// site's previous message is still in the (unflushed) current buffer. Starts at 1 so a
-// zero-initialized log_error_site_t never matches.
-static uint16_t current_data_buf_versions[NUM_DATA_LOG_BUFFERS] = {
-	[0 ... NUM_DATA_LOG_BUFFERS - 1] = 1
-};
 static SemaphoreHandle_t log_data_write_mutex = NULL;
 static QueueHandle_t data_buffers_queue = NULL;
 
@@ -209,6 +230,7 @@ static void log_reset_buffer(log_buffer_t *buffer) {
 			buffer->next_msg_num = 1;
 			break;
 		}
+		case LOGGING_FORMATTING_ERROR:
 		case LOGGING_FORMATTING_TEXT:
 		default:
 			buffer->next_msg_num = 0;
@@ -231,7 +253,9 @@ w_status_t log_init(void) {
 
 	data_buffers_queue = xQueueCreate(NUM_DATA_LOG_BUFFERS, sizeof(log_buffer_t *));
 	text_buffers_queue = xQueueCreate(NUM_TEXT_LOG_BUFFERS, sizeof(log_buffer_t *));
-	if ((NULL == data_buffers_queue) || (NULL == text_buffers_queue)) {
+	error_buffers_queue = xQueueCreate(NUM_ERROR_LOG_BUFFERS, sizeof(log_buffer_t *));
+	if ((NULL == data_buffers_queue) || (NULL == text_buffers_queue) ||
+	    (NULL == error_buffers_queue)) {
 		logger_health.init_os_failed = true;
 		return W_FAILURE;
 	}
@@ -243,6 +267,11 @@ w_status_t log_init(void) {
 	}
 	log_data_write_mutex = xSemaphoreCreateMutex();
 	if (NULL == log_data_write_mutex) {
+		logger_health.init_os_failed = true;
+		return W_FAILURE;
+	}
+	log_error_write_mutex = xSemaphoreCreateMutex();
+	if (NULL == log_error_write_mutex) {
 		logger_health.init_os_failed = true;
 		return W_FAILURE;
 	}
@@ -281,9 +310,27 @@ w_status_t log_init(void) {
 		log_reset_buffer(buffer);
 	}
 
+	// Initialize error buffers
+	for (int i = 0; i < NUM_ERROR_LOG_BUFFERS; i++) {
+		log_buffer_t *buffer = &log_error_buffers[i];
+		buffer->type = LOGGING_FORMATTING_ERROR;
+		buffer->next_msg_num_mutex = xSemaphoreCreateMutex();
+		if (NULL == buffer->next_msg_num_mutex) {
+			logger_health.init_os_failed = true;
+			return W_FAILURE;
+		}
+		buffer->msgs_done_semaphore = xSemaphoreCreateCounting(ERROR_MSGS_PER_BUFFER, 0);
+		if (NULL == buffer->msgs_done_semaphore) {
+			logger_health.init_os_failed = true;
+			return W_FAILURE;
+		}
+		log_reset_buffer(buffer);
+	}
+
 	// Create log files
 	w_status_t status = logging_formatter_create_file(&text_ctx, LOGGING_FORMATTING_TEXT);
 	status |= logging_formatter_create_file(&data_ctx, LOGGING_FORMATTING_DATA);
+	status |= logging_formatter_create_file(&error_ctx, LOGGING_FORMATTING_ERROR);
 
 	if (W_SUCCESS == status) {
 		logger_health.is_init = true;
@@ -304,106 +351,120 @@ w_status_t log_error(log_error_site_t *log_error_site, uint32_t timeout, log_fil
 		return W_FAILURE;
 	}
 
-	if ((NULL == log_error_site) || (NULL == args)) {
+	if (NULL == log_error_site) {
 		logger_health.null_param_count++;
 		logger_health.invalid_param = true;
 		return W_INVALID_PARAM;
 	}
 
-	// Get current task
-	const log_task_id_t task_id = (log_task_id_t)uxTaskGetTaskNumber(xTaskGetCurrentTaskHandle());
-
-	// Hold the data mutex for the whole call (unlike log_data) so aggregation can safely read and
-	// update this site's previous message while no other writer can fill/advance the buffer.
-	if (xSemaphoreTake(log_data_write_mutex, pdMS_TO_TICKS(timeout)) != pdPASS) {
+	if (xSemaphoreTake(log_error_write_mutex, pdMS_TO_TICKS(timeout)) != pdPASS) {
 		logger_health.log_write_timeouts++;
 		logger_health.timeout_occurred = true;
 		return W_FAILURE;
 	}
 
-	// Aggregate if possible: previous message must be in the same buffer and buffer must not be
-	// full
-	if ((current_data_buf_num == log_error_site->last_logged_buffer) &&
-	    (current_data_buf_versions[current_data_buf_num] == log_error_site->last_logged_version) &&
-	    (log_error_site->last_logged_msg_num < DATA_MSGS_PER_BUFFER)) {
-		log_buffer_t *const buffer = &log_data_buffers[current_data_buf_num];
+	// Current buffer
+	log_buffer_t *const buffer = &log_error_buffers[current_error_buf_num];
+
+	// Get current task
+	log_task_id_t task_id = (log_task_id_t)uxTaskGetTaskNumber(xTaskGetCurrentTaskHandle());
+
+	// Aggregate if possible, must be same buffer and version
+	if ((current_error_buf_num == log_error_site->last_logged_buffer) &&
+	    (current_error_buf_versions[current_error_buf_num] ==
+	     log_error_site->last_logged_version)) {
+		// Read previous characters into struct
+		log_error_msg_t prev_msg = {0};
 
 		// Pointer to this site's previous message (safe: same buffer + version checked above)
 		uint8_t *const prev_dest =
-			buffer->data + (log_error_site->last_logged_msg_num * MAX_DATA_MSG_LENGTH);
+			buffer->data + (log_error_site->last_logged_msg_num * MAX_ERROR_MSG_LENGTH);
 
-		log_data_msg_t prev_msg = {0};
 		memcpy(&prev_msg, prev_dest, sizeof(prev_msg));
 
 		// To aggregate, must be same error, same task, within last second, and same arguments
-		if ((error_code == prev_msg.data.error.log_error_id) &&
-		    (task_id == prev_msg.data.error.log_task_id) &&
+		if ((error_code == prev_msg.log_error_id) && (task_id == prev_msg.log_task_id) &&
 		    ((timestamp - prev_msg.timestamp) <= MAX_ERROR_LOGGING_DUPLICATION_PERIOD_MS) &&
-		    (memcmp(args, prev_msg.data.error.args, sizeof(prev_msg.data.error.args)) == 0)) {
-			if (prev_msg.data.error.counter < UINT16_MAX) {
-				prev_msg.data.error.counter++;
+		    (memcmp(args, prev_msg.args, sizeof(prev_msg.args)) == 0)) {
+			if (prev_msg.counter < UINT16_MAX) {
+				prev_msg.counter++;
 			}
 
 			// Write just the counter field back into the buffer
-			memcpy(prev_dest + offsetof(log_data_msg_t, data.error.counter),
-			       &prev_msg.data.error.counter, sizeof(prev_msg.data.error.counter));
+			memcpy(prev_dest + offsetof(log_error_msg_t, counter), &prev_msg.counter,
+			       sizeof(prev_msg.counter));
 
 			// Early successful return due to aggregate
-			xSemaphoreGive(log_data_write_mutex);
+			xSemaphoreGive(log_error_write_mutex);
 			return W_SUCCESS;
 		}
 	}
 
-	// Otherwise add a new message
-	const uint32_t buffer_num = current_data_buf_num;
-	log_buffer_t *const buffer = &log_data_buffers[buffer_num];
-
+	// Otherwise add new log message
 	if (buffer->is_full) {
-		xSemaphoreGive(log_data_write_mutex);
+		xSemaphoreGive(log_error_write_mutex);
 		logger_health.full_buffer_moments++;
 		logger_health.buffer_is_full = true;
 		return W_FAILURE;
 	}
 
 	// Get index of message region to write to
-	const uint32_t msg_num = buffer->next_msg_num;
+	const uint32_t error_msg_num = buffer->next_msg_num;
 	buffer->next_msg_num++;
 
-	// Record where this site's message lives
-	log_error_site->last_logged_buffer = (uint8_t)buffer_num;
-	log_error_site->last_logged_version = current_data_buf_versions[buffer_num];
-	log_error_site->last_logged_msg_num = (uint16_t)msg_num;
+	// Update the log_error_site struct since write will occur
+	log_error_site->last_logged_buffer = current_error_buf_num;
+	log_error_site->last_logged_version = current_error_buf_versions[current_error_buf_num];
+	log_error_site->last_logged_msg_num = error_msg_num;
 
-	// If there are no more message regions in this buffer, mark it full, bump its version
-	// (invalidating any site pointing into it) and advance to the next buffer
-	if (buffer->next_msg_num >= DATA_MSGS_PER_BUFFER) {
+	// If the buffer will be full, increment to next buffer and increment current buffer
+	// version
+	if (buffer->next_msg_num >= ERROR_MSGS_PER_BUFFER) {
 		buffer->is_full = true;
-		current_data_buf_versions[buffer_num]++;
-		current_data_buf_num = (buffer_num + 1) % NUM_DATA_LOG_BUFFERS;
+		current_error_buf_versions[current_error_buf_num]++;
+		current_error_buf_num = (current_error_buf_num + 1) % NUM_ERROR_LOG_BUFFERS;
 	}
 
-	log_data_container_t data = {
-		.error.log_error_id = error_code,
-		.error.log_task_id = task_id,
-		.error.log_file_id = file_id,
-		.error.line_number = line_number,
-		.error.counter = 1
-	};
-
-	memcpy(data.error.args, args, sizeof(data.error.args));
-
-	// Write while still holding the mutex so a later aggregation never reads a partial message
-	w_status_t res = log_data_write_to_region(buffer, msg_num, LOG_TYPE_ERROR, timestamp, &data);
-	xSemaphoreGive(log_data_write_mutex);
-
-	if ((W_OVERFLOW == res) || (W_INVALID_PARAM == res)) {
+	// If the buffer is already full, an error has occurred
+	if (error_msg_num >= ERROR_MSGS_PER_BUFFER) {
 		logger_health.invalid_region_moments++;
 		logger_health.region_overflow = true;
 		*log_error_site = (log_error_site_t){0};
+		xSemaphoreGive(log_error_write_mutex);
 		return W_FAILURE;
 	}
 
-	return res;
+	// Create a new error message
+	log_error_msg_t new_error_msg = {
+		.timestamp = timestamp,
+		.log_error_id = error_code,
+		.log_task_id = task_id,
+		.log_file_id = file_id,
+		.line_number = line_number,
+		.counter = 1,
+	};
+	memcpy(new_error_msg.args, args, sizeof(new_error_msg.args));
+
+	// Write new error message byte array to error log buffer
+	memcpy(buffer->data + (error_msg_num * MAX_ERROR_MSG_LENGTH), &new_error_msg,
+	       sizeof(log_error_msg_t));
+
+	// Increment the number of completed log messages in this buffer
+	xSemaphoreGive(buffer->msgs_done_semaphore);
+
+	// If last message in buffer, send buffer to queue
+	if (error_msg_num == ERROR_MSGS_PER_BUFFER - 1) {
+		if (xQueueSendToBack(error_buffers_queue, &buffer, 0) != pdPASS) {
+			// This should never be reached as the queue should have space for all buffers
+			logger_health.queue_send_fails++;
+			logger_health.os_error_occurred = true;
+			xSemaphoreGive(log_error_write_mutex);
+			return W_FAILURE;
+		}
+	}
+
+	xSemaphoreGive(log_error_write_mutex);
+	return W_SUCCESS;
 }
 
 w_status_t log_text(uint32_t timeout, log_level_t level, const char *source, const char *format,
@@ -569,7 +630,6 @@ w_status_t log_data(uint32_t timeout, log_data_type_t type, const log_data_conta
 	// buffer
 	if (buffer->next_msg_num >= DATA_MSGS_PER_BUFFER) {
 		buffer->is_full = true;
-		current_data_buf_versions[current_data_buf_num]++;
 		current_data_buf_num = (current_data_buf_num + 1) % NUM_DATA_LOG_BUFFERS;
 	}
 
@@ -616,6 +676,32 @@ void log_task(void *argument) {
 		// bool must_log_txt = (timer_get_ms(&cur_timestamps) == W_SUCCESS) &&
 		// ((last_text_logging_time + MAX_TXT_LOGGING_PERIOD_MS) < cur_timestamps);
 
+		// Force-flush a partially filled error buffer if exceeded max time dependant on flight state
+		if ((timer_get_ms(&cur_timestamps) == W_SUCCESS) &&
+		    ((cur_timestamps - last_error_buffer_flush) >=
+		     MAX_ERROR_LOGGING_PERIOD_MS[fsm_get_state()]) &&
+		    (xSemaphoreTake(log_error_write_mutex, 0) == pdPASS)) {
+			
+			log_buffer_t *error_buffer = &log_error_buffers[current_error_buf_num];
+
+			// Only flush if there is at least one message and it isn't already full
+			if ((!error_buffer->is_full) && (error_buffer->next_msg_num > 0)) {
+				// Increment buffer
+				error_buffer->is_full = true;
+				current_error_buf_versions[current_error_buf_num]++;
+				current_error_buf_num = (current_error_buf_num + 1) % NUM_ERROR_LOG_BUFFERS;
+
+				// Queue current error buffer
+				if (xQueueSendToBack(error_buffers_queue, &error_buffer, 0) != pdPASS) {
+					logger_health.queue_send_fails++;
+					logger_health.os_error_occurred = true;
+				}
+			}
+
+			last_error_buffer_flush = cur_timestamps;
+			xSemaphoreGive(log_error_write_mutex);
+		}
+
 		bool must_log_txt = false;
 		bool have_msg = false;
 		uint32_t msgs_done = 0;
@@ -635,6 +721,15 @@ void log_task(void *argument) {
 
 			if (timer_get_ms(&cur_timestamps) == W_SUCCESS) {
 				last_text_logging_time = cur_timestamps;
+			}
+		} else if (xQueueReceive(error_buffers_queue, &buffer_to_print, 10) == pdPASS) {
+			log_write_try_count = ERROR_WRITE_TRY_COUNT;
+			max_msgs = buffer_to_print->next_msg_num;
+			file_ctx = &error_ctx;
+			have_msg = true;
+
+			if (timer_get_ms(&cur_timestamps) == W_SUCCESS) {
+				last_error_buffer_flush = cur_timestamps;
 			}
 		}
 
@@ -669,8 +764,8 @@ void log_task(void *argument) {
 					gpio_toggle(GPIO_PIN_BLUE_LED, 0);
 					break;
 				} else {
-					log_text(10, LOG_LVL_WARN, "logger", "logging_formatter_write failed on try %d",
-					         i + 1);
+					log_text(10, LOG_LVL_WARN, "logger",
+					         "logging_formatter_write failed on try %d", i + 1);
 				}
 
 				gpio_toggle(GPIO_PIN_RED_LED, 0);

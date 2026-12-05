@@ -9,12 +9,12 @@ Defines the events the program can log.
 Each entry has the form:
 
 ```c
-EVENT(enum_name, event_id, num_args, message)
+ERROR(enum_name, event_id, num_args, message)
 ```
 
 - `enum_name`: Identifier used in code. The generated enum name is prefixed with `LOG_ERROR_`.
 - `event_id`: 16-bit hexadecimal ID. The high byte is the source file ID; the low byte is the event code.
-- `num_args`: Number of format arguments in the message (max 4).
+- `num_args`: Number of format arguments in the message (max 5).
 - `message`: `printf`-style message string.
 
 ```text

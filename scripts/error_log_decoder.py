@@ -28,9 +28,10 @@ LENGTH_MODIFIER = re.compile(r'%%|(%[-+ #0]*\d*(?:\.\d*)?)(?:hh|h|ll|l|L)([diuox
 
 
 # Conversion letters grouped by how the 4-byte arg is decoded
-unsigned_plac = "uxXoc"
+unsigned_plac = "uxXo"
 signed_plac = "di"
 float_plac = "fFgGeE"
+char_plac = "c"
 
 
 # Named tuple for error dictionary
@@ -140,16 +141,16 @@ def translate_log(chunk, error_dict, file_dict, task_dict):
    error_id = int.from_bytes(chunk[4:6], byteorder="little")
 
 
-   # Skip empty (zero-filled) records before looking anything up
+   # Skip only fully empty (all 32 bytes zero) records before looking anything up
    # A partially filled buffer is flushed in full, meaning log_reset_buffer() zeroes the unused slots
-   if (error_id == 0):
+   if (chunk == bytes(ERR_LOG_SIZE)):
        return None
 
 
    error_tuple = error_dict.get(error_id, "unknown")
    if (error_tuple == "unknown"):
            print(f"Unknown error ID: {error_id}", file=sys.stderr)
-           return f"Timestamp: {timestamp}, Unknown error ID {error_id} (0x{error_id:04X}), no message found."
+           error_tuple = Error(0, None)  # no message, the raw args are printed instead
    # num_args is not used, the message's placeholders decide how many slots get decoded
    num_args = error_tuple.num_args
    message = error_tuple.message
@@ -168,18 +169,21 @@ def translate_log(chunk, error_dict, file_dict, task_dict):
 
 
    # Task ID 0 is reserved for LOG_TASK_ERROR, so keep the record and label it
-   # File ID 0 is not in log_files.def, so skip the record as invalid
+   # File ID 0 is reserved for LOG_FILES_ERROR, so keep the record and label it
    if (task_id == 0):
        task_name = "LOG_TASK_ERROR"
    if (file_id == 0):
-           return None
+           filepath = "LOG_FILES_ERROR"
   
    line_num = int.from_bytes(chunk[8:10], byteorder="little")
    counter = int.from_bytes(chunk[10:12], byteorder="little")
    binary_args = [chunk[12:16], chunk[16:20], chunk[20:24], chunk[24:28], chunk[28:32]]
 
 
-   msg_with_args = insert_args(message, binary_args)
+   if (message is None):
+       msg_with_args = f"Unknown error ID 0x{error_id:04X}, raw args: {format_raw_args(binary_args)}"
+   else:
+       msg_with_args = insert_args(message, binary_args)
 
 
    # Timestamp: Error message occurred X times, TASK: task, FILE: filepath, LINE: line
@@ -201,6 +205,7 @@ def insert_args(message, binary_args):
    for m in matches:
        arg_type = m.group('plac_type')
        if (arg_type is None): continue # "%%" is a literal percent and uses no slot
+       if (i >= len(binary_args)): break # more placeholders than slots, formatting below fails
 
 
        if (arg_type in unsigned_plac):
@@ -210,16 +215,32 @@ def insert_args(message, binary_args):
        elif (arg_type in float_plac):
            # '<f' = little-endian float32
            decoded_args.append(struct.unpack('<f', binary_args[i])[0])
+       elif (arg_type in char_plac):
+           # A char is stored as a uint32 slot, the low byte is the character. Control characters
+           # are shown as their Unicode symbol (e.g. 0x00 -> ␀) so they stay visible in the text
+           byte = binary_args[i][0]
+           decoded_args.append(chr(0x2400 + byte) if byte < 0x20 else "␡" if byte == 0x7F else chr(byte))
        i += 1
       
    # Strip C length modifiers (e.g. %hhd -> %d, %lu -> %u) so Python can format the message
    # Escaped %% sequences are matched first and left untouched
    py_message = LENGTH_MODIFIER.sub(
        lambda m: m.group(0) if m.group(1) is None else m.group(1) + m.group(2), message)
-   msg_with_args = py_message % tuple(decoded_args)
+   try:
+       msg_with_args = py_message % tuple(decoded_args)
+   except (TypeError, ValueError):
+       # Bad def entry (e.g. %s or more than 5 placeholders), error_get_def.py rejects these
+       msg_with_args = f"{message} <could not format, raw args: {format_raw_args(binary_args)}>"
 
 
    return msg_with_args
+
+
+
+
+# Shows each 4-byte arg slot as hex, for records whose message can't be filled in
+def format_raw_args(binary_args):
+   return "[" + ", ".join(f"0x{int.from_bytes(arg, byteorder='little'):08X}" for arg in binary_args) + "]"
 
 
 
