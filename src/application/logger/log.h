@@ -328,9 +328,9 @@ static inline uint32_t log_error_arg_f32(float f) {
 		static log_error_site_t this_site = {0};                                                   \
 		STATIC_ASSERT(sizeof((double[]){0, ##__VA_ARGS__}) <=                                      \
 		                  (1 + MAX_LOG_ERROR_ARGS) * sizeof(double),                               \
-		              "LOG_ERROR takes at most 4 arguments");                                      \
+		              "LOG_ERROR takes at most 5 arguments");                                      \
 		const uint32_t log_error_args_[MAX_LOG_ERROR_ARGS] =                                       \
-			LOG_ERROR_PACK(0, ##__VA_ARGS__, 0, 0, 0, 0, 0);                                       \
+			LOG_ERROR_PACK(0, ##__VA_ARGS__, 0, 0, 0, 0, 0, 0);                                    \
 		log_error(&this_site, timeout, LOG_FILE_ID, __LINE__, error_id, log_error_args_);          \
 	})
 

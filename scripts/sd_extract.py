@@ -15,7 +15,11 @@ matching logging_formatting_write():
 
 Chunk 0 is reserved by the firmware and is skipped.
 Chunks with the same (identifier, type) are joined in chunk-index order into
-file_<identifier>_<TYPE>.bin (.txt for TEXT).
+file_<identifier>_<TYPE>.bin (.err for ERROR, .txt for TEXT). ERROR chunks
+contain a full zero-filled buffer even when only some records were written.
+Like DATA extraction with 32-byte records, the .err output keeps every complete
+record slot (including unused zero-filled slots) and omits the 20-byte
+incomplete tail in each chunk.
 
 DATA payloads hold whole 32-byte records (1023 x 32 = 32736 bytes) followed by
 20 bytes of padding; the padding is removed so records stay aligned across
@@ -59,6 +63,7 @@ PAYLOAD_SIZE = PAYLOAD_END - PAYLOAD_START   # 32756
 FIRST_CHUNK = 1                              # chunk 0 is reserved
 TYPE_DATA, TYPE_ERROR, TYPE_TEXT = 0, 1, 2
 TYPE_NAMES = {TYPE_DATA: "DATA", TYPE_ERROR: "ERROR", TYPE_TEXT: "TEXT"}
+ERROR_RECORD_SIZE = 32
 
 EXIT_OK, EXIT_ERROR, EXIT_DATA_PROBLEMS = 0, 1, 2
 
@@ -209,6 +214,12 @@ def payload_for(chunk: bytes, dtype: int, data_len: int) -> bytes:
     return payload
 
 
+def iter_error_records(payload: bytes):
+    complete_size = len(payload) // ERROR_RECORD_SIZE * ERROR_RECORD_SIZE
+    for offset in range(0, complete_size, ERROR_RECORD_SIZE):
+        yield payload[offset:offset + ERROR_RECORD_SIZE]
+
+
 def main() -> int:
     p = argparse.ArgumentParser(description="Extract logged files from a raw SD card.")
     p.add_argument("device", help="raw device (/dev/rdiskN, /dev/sdX, \\\\.\\PhysicalDriveN) "
@@ -351,7 +362,7 @@ def main() -> int:
         print(f"\nWriting {len(files)} file(s) to {args.out}/")
         for (file_id, dtype), chunks in sorted(files.items()):
             tname = TYPE_NAMES.get(dtype, f"TYPE{dtype}")
-            ext = "txt" if dtype == TYPE_TEXT else "bin"
+            ext = "txt" if dtype == TYPE_TEXT else "err" if dtype == TYPE_ERROR else "bin"
             name = f"file_{file_id:04d}_{tname}.{ext}"
             path = os.path.join(args.out, name)
             indices = sorted(chunks)
@@ -370,7 +381,11 @@ def main() -> int:
                                               f"but failed on the second: the card is returning "
                                               f"inconsistent data")
                         payload = payload_for(chunk, dtype, data_len)
-                        if dtype == TYPE_TEXT:
+                        if dtype == TYPE_ERROR:
+                            for record in iter_error_records(payload):
+                                out.write(record)
+                                written += len(record)
+                        elif dtype == TYPE_TEXT:
                             text = payload.rstrip(b"\x00")
                             if text:
                                 out.write(bytes(held_zeros) + text)
