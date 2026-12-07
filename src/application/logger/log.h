@@ -15,7 +15,7 @@
  * This is the size of one chunk (32768 bytes) subtracted by the size of the header and footer for
  * the formatter (12 bytes).
  */
-#define LOG_BUFFER_SIZE 32756
+#define LOG_BUFFER_SIZE 8180
 // #define LOG_BUFFER_SIZE 16384
 /* Size of each message region in text buffers (bytes) */
 #define MAX_TEXT_MSG_LENGTH 128
@@ -37,7 +37,7 @@
 /* Number of text log buffers */
 #define NUM_TEXT_LOG_BUFFERS 2
 /* Number of data log buffers */
-#define NUM_DATA_LOG_BUFFERS 3
+#define NUM_DATA_LOG_BUFFERS 4
 
 /* Size of filename string */
 #define FILENAME_STRING_SIZE (8 + 1 + 3 + 1)
