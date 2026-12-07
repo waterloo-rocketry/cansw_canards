@@ -6,9 +6,9 @@
 #include <string.h>
 // Include headers for structs used in log_data_container_t
 #include "application/health_checks/health_checks.h"
+#include "application/logging_formatter/logging_formatter.h"
 #include "application/sensor_handler/sensor_handler.h"
 #include "common/gnc/gnc_types.h"
-#include "application/logging_formatter/logging_formatter.h"
 #include "drivers/altimu-10/altimu-10.h"
 #include "log_definitions.h"
 #include "stm32h7xx_hal.h"

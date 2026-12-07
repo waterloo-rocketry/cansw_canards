@@ -40,7 +40,8 @@ Error = namedtuple("Error", ["num_args", "message"])
 
 # Byte size of each log / read
 ERR_LOG_SIZE = 32
-ERR_READ_SIZE = 32768
+ERR_PAYLOAD_SIZE = 8180
+ERR_READ_SIZE = ERR_PAYLOAD_SIZE // ERR_LOG_SIZE * ERR_LOG_SIZE
 
 
 

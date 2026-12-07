@@ -4,7 +4,7 @@ import sys
 from pathlib import Path
 
 # Must match MAX_LOG_ERROR_ARGS in log.h
-MAX_LOG_ERROR_ARGS = 5
+MAX_LOG_ERROR_ARGS = 15
 
 # Conversion letter of each printf placeholder (flags/width/precision/length modifier skipped)
 PLACEHOLDER = re.compile(r'%[-+ #0]*\d*(?:\.\d*)?(?:hh|h|ll|l|L|z|j|t)?([a-zA-Z])')

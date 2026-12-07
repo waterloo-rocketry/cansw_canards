@@ -66,6 +66,7 @@ PAYLOAD_SIZE = PAYLOAD_END - PAYLOAD_START   # 8180
 FIRST_CHUNK = 1                              # default; chunk 0 is reserved
 TYPE_DATA, TYPE_ERROR, TYPE_TEXT = 0, 1, 2
 TYPE_NAMES = {TYPE_DATA: "DATA", TYPE_ERROR: "ERROR", TYPE_TEXT: "TEXT"}
+ERROR_PAYLOAD_SIZE = PAYLOAD_SIZE
 ERROR_RECORD_SIZE = 32
 
 EXIT_OK, EXIT_ERROR, EXIT_DATA_PROBLEMS = 0, 1, 2
@@ -214,6 +215,8 @@ def payload_for(chunk: bytes, dtype: int, data_len: int) -> bytes:
     payload = chunk[PAYLOAD_START:PAYLOAD_END]
     if dtype == TYPE_DATA:
         payload = payload[:data_len]
+    elif dtype == TYPE_ERROR:
+        payload = payload[:ERROR_PAYLOAD_SIZE]
     return payload
 
 

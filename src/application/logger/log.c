@@ -26,14 +26,9 @@ static const uint32_t MAX_TXT_LOGGING_PERIOD_MS = 120000; // 2 min
 
 // Force-flush period for a partially filled error buffer, by flight state
 static const uint32_t MAX_ERROR_LOGGING_PERIOD_MS[] = {
-	[STATE_IDLE] = -1,
-	[STATE_PAD_FILTER] = -1,
-	[STATE_PAD_NAV] = 10000,
-	[STATE_BOOST] = 10000,
-	[STATE_ACT_ALLOWED] = 10000,
-	[STATE_RECOVERY] = -1,
-	[STATE_SLEEPY] = -1,
-	[STATE_ERROR] = -1,
+	[STATE_IDLE] = -1,     [STATE_PAD_FILTER] = -1,     [STATE_PAD_NAV] = 10000,
+	[STATE_BOOST] = 10000, [STATE_ACT_ALLOWED] = 10000, [STATE_RECOVERY] = -1,
+	[STATE_SLEEPY] = -1,   [STATE_ERROR] = -1,
 };
 
 static const uint32_t MAX_ERROR_LOGGING_DUPLICATION_PERIOD_MS = 1000; // 1 sec
@@ -676,12 +671,12 @@ void log_task(void *argument) {
 		// bool must_log_txt = (timer_get_ms(&cur_timestamps) == W_SUCCESS) &&
 		// ((last_text_logging_time + MAX_TXT_LOGGING_PERIOD_MS) < cur_timestamps);
 
-		// Force-flush a partially filled error buffer if exceeded max time dependant on flight state
+		// Force-flush a partially filled error buffer if exceeded max time dependant on flight
+		// state
 		if ((timer_get_ms(&cur_timestamps) == W_SUCCESS) &&
 		    ((cur_timestamps - last_error_buffer_flush) >=
 		     MAX_ERROR_LOGGING_PERIOD_MS[fsm_get_state()]) &&
 		    (xSemaphoreTake(log_error_write_mutex, 0) == pdPASS)) {
-			
 			log_buffer_t *error_buffer = &log_error_buffers[current_error_buf_num];
 
 			// Only flush if there is at least one message and it isn't already full
@@ -764,8 +759,8 @@ void log_task(void *argument) {
 					gpio_toggle(GPIO_PIN_BLUE_LED, 0);
 					break;
 				} else {
-					log_text(10, LOG_LVL_WARN, "logger",
-					         "logging_formatter_write failed on try %d", i + 1);
+					log_text(10, LOG_LVL_WARN, "logger", "logging_formatter_write failed on try %d",
+					         i + 1);
 				}
 
 				gpio_toggle(GPIO_PIN_RED_LED, 0);
