@@ -1,3 +1,5 @@
+#define LOG_FILE_ID LOG_FILES_FSM_C
+
 #include "FreeRTOS.h"
 #include "stm32h7xx_hal.h"
 #include "task.h"
@@ -292,6 +294,11 @@ void fsm_exec(const fsm_input_t *p_fsm_input, const uint32_t timestamp_tenth_ms,
 
 void fsm_task(void *args) {
 	(void)args;
+
+	// Set the log task ID here instead of in init.c: fsm_task has the same priority as the init
+	// task, so it can start running before init.c gets a chance to set it, and any LOG_ERROR in
+	// that window would record the wrong task.
+	vTaskSetTaskNumber(xTaskGetCurrentTaskHandle(), LOG_TASK_FSM);
 
 	while (1) {
 		// Unblock once we receive the notification to unblock fsm
