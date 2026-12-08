@@ -66,7 +66,7 @@ w_status_t sgps_can_init(void);
  * @param[out] timestamp_ms outputs the timestamp of when we first recived the message over CAN
  * @return status of the operation
  */
-w_status_t sgps_can_get_IIS2MDC(vector3d_t *mag_data, uint32_t *timestamp_ms);
+w_status_t sgps_can_get_iis2mdc(vector3d_t *mag_data, uint32_t *timestamp_ms);
 
 /**
  * @brief reads the latest gps UTC time received over CAN

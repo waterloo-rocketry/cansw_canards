@@ -22,55 +22,58 @@ typedef struct {
 	uint8_t daltitude;
 } gps_altitude_t;
 
+/**
+ * @note is_valid is a flag to check if data has been received
+ */
 typedef struct {
-	vector3d_t buffer;
+	vector3d_t mag_buffer;
 	uint32_t timestamp;
-	bool is_valid; // the is_valid flag is used to indicate if the data exists in the buffer or not.
-} IIS2MDC_MAG_data_t;
+	bool is_valid;
+} iis2mdc_data_t;
 
 typedef struct {
-	gps_utc_time_t buffer;
+	gps_utc_time_t utc_time_buffer;
 	uint32_t timestamp;
 	bool is_valid;
 } gps_utc_time_data_t;
 
 typedef struct {
-	gps_latitude_data_t buffer;
+	gps_latitude_data_t lat_buffer;
 	uint32_t timestamp;
 	bool is_valid;
 } gps_lat_data_t;
 
 typedef struct {
-	gps_longitude_data_t buffer;
+	gps_longitude_data_t lon_buffer;
 	uint32_t timestamp;
 	bool is_valid;
 } gps_lon_data_t;
 
 typedef struct {
-	gps_info_t buffer;
+	gps_info_t gps_info_buffer;
 	uint32_t timestamp;
 	bool is_valid;
 } gps_info_data_t;
 
 typedef struct {
-	gps_altitude_t buffer;
+	gps_altitude_t altitude_buffer;
 	uint32_t timestamp;
 	bool is_valid;
 } gps_altitude_data_t;
 
 typedef struct {
-	baro_ms5611_t buffer;
+	baro_ms5611_t baro_buffer;
 	uint32_t timestamp;
 	bool is_valid;
-} baro_ms5611_data_t;
+} ms5611_data_t;
 
-IIS2MDC_MAG_data_t IIS2MDC_MAG_data = {0};
+iis2mdc_data_t iis2mdc_data = {0};
 gps_utc_time_data_t gps_utc_time_data = {0};
 gps_lat_data_t gps_lat_data = {0};
 gps_lon_data_t gps_lon_data = {0};
 gps_altitude_data_t gps_altitude_data = {0};
 gps_info_data_t gps_info_data = {0};
-baro_ms5611_data_t baro_ms5611_data = {0};
+ms5611_data_t ms5611_data = {0};
 
 /**
  * @brief callback function for the IIS2MDC mag sensor; raised when corresponding can message is
@@ -79,8 +82,8 @@ baro_ms5611_data_t baro_ms5611_data = {0};
  * @note the mag sensor has some encoding before being sent to the can, so we need to decode here
  * @return status of the operation
  */
-static w_status_t IIS2MDC_MAG_callback(const can_msg_t *msg) {
-	can_dem_3d_sensor_id_t sensor_id;
+static w_status_t iis2mdc_mag_callback(const can_msg_t *msg) {
+	can_dem_3d_sensor_id_t sensor_id = DEM_3D_SENSOR_ENUM_MAX;
 	uint16_t x = 0;
 	uint16_t y = 0;
 	uint16_t z = 0;
@@ -88,18 +91,18 @@ static w_status_t IIS2MDC_MAG_callback(const can_msg_t *msg) {
 		return W_FAILURE;
 	}
 	if (DEM_3D_SENSOR_CANARD_IIS2MDC_MAG == sensor_id) {
-		if (W_SUCCESS != timer_get_ms(&IIS2MDC_MAG_data.timestamp)) {
+		if (W_SUCCESS != timer_get_ms(&iis2mdc_data.timestamp)) {
 			return W_FAILURE;
 		}
 		taskENTER_CRITICAL();
-		IIS2MDC_MAG_data.buffer.x =
+		iis2mdc_data.mag_buffer.x =
 			(float64_t)((x - TELEMETRY_INT16_OFFSET)) / can_scale_factor[SCALE_BOARD_MAG].scale;
-		IIS2MDC_MAG_data.buffer.y =
+		iis2mdc_data.mag_buffer.y =
 			(float64_t)((y - TELEMETRY_INT16_OFFSET)) / can_scale_factor[SCALE_BOARD_MAG].scale;
-		IIS2MDC_MAG_data.buffer.z =
+		iis2mdc_data.mag_buffer.z =
 			(float64_t)((z - TELEMETRY_INT16_OFFSET)) / can_scale_factor[SCALE_BOARD_MAG].scale;
 		taskEXIT_CRITICAL();
-		IIS2MDC_MAG_data.is_valid = true;
+		iis2mdc_data.is_valid = true;
 	}
 	return W_SUCCESS;
 }
@@ -109,7 +112,7 @@ static w_status_t IIS2MDC_MAG_callback(const can_msg_t *msg) {
  * @param msg incoming can message
  * @return status of the operation
  */
-static w_status_t GPS_UTC_TIME_callback(const can_msg_t *msg) {
+static w_status_t sgps_can_utc_time_callback(const can_msg_t *msg) {
 	uint8_t utc_hours = 0;
 	uint8_t utc_minutes = 0;
 	uint8_t utc_seconds = 0;
@@ -121,10 +124,11 @@ static w_status_t GPS_UTC_TIME_callback(const can_msg_t *msg) {
 		return W_FAILURE;
 	}
 	taskENTER_CRITICAL();
-	gps_utc_time_data.buffer.utc_hours = utc_hours;
-	gps_utc_time_data.buffer.utc_minutes = utc_minutes;
-	gps_utc_time_data.buffer.utc_seconds = utc_seconds;
-	gps_utc_time_data.buffer.utc_dseconds = utc_dseconds;
+	// TODO: check whether data is valid
+	gps_utc_time_data.utc_time_buffer.utc_hours = utc_hours;
+	gps_utc_time_data.utc_time_buffer.utc_minutes = utc_minutes;
+	gps_utc_time_data.utc_time_buffer.utc_seconds = utc_seconds;
+	gps_utc_time_data.utc_time_buffer.utc_dseconds = utc_dseconds;
 	taskEXIT_CRITICAL();
 	gps_utc_time_data.is_valid = true;
 	return W_SUCCESS;
@@ -135,7 +139,7 @@ static w_status_t GPS_UTC_TIME_callback(const can_msg_t *msg) {
  * @param msg incoming can message
  * @return status of the operation
  */
-static w_status_t GPS_ALTITUDE_callback(const can_msg_t *msg) {
+static w_status_t sgps_can_altitude_callback(const can_msg_t *msg) {
 	uint32_t altitude = 0;
 	uint8_t daltitude = 0;
 	if (W_SUCCESS != get_gps_alt(msg, &altitude, &daltitude)) {
@@ -145,8 +149,8 @@ static w_status_t GPS_ALTITUDE_callback(const can_msg_t *msg) {
 		return W_FAILURE;
 	}
 	taskENTER_CRITICAL();
-	gps_altitude_data.buffer.altitude = altitude;
-	gps_altitude_data.buffer.daltitude = daltitude;
+	gps_altitude_data.altitude_buffer.altitude = altitude;
+	gps_altitude_data.altitude_buffer.daltitude = daltitude;
 	taskEXIT_CRITICAL();
 
 	gps_altitude_data.is_valid = true;
@@ -158,7 +162,7 @@ static w_status_t GPS_ALTITUDE_callback(const can_msg_t *msg) {
  * @param msg incoming can message
  * @return status of the operation
  */
-static w_status_t GPS_LATITUDE_callback(const can_msg_t *msg) {
+static w_status_t sgps_can_latitude_callback(const can_msg_t *msg) {
 	uint8_t lat_degrees = 0;
 	uint8_t lat_minutes = 0;
 	uint16_t lat_dminutes = 0;
@@ -170,10 +174,10 @@ static w_status_t GPS_LATITUDE_callback(const can_msg_t *msg) {
 		return W_FAILURE;
 	}
 	taskENTER_CRITICAL();
-	gps_lat_data.buffer.lat_degrees = lat_degrees;
-	gps_lat_data.buffer.lat_minutes = lat_minutes;
-	gps_lat_data.buffer.lat_dminutes = lat_dminutes;
-	gps_lat_data.buffer.lat_dir = lat_dir;
+	gps_lat_data.lat_buffer.lat_degrees = lat_degrees;
+	gps_lat_data.lat_buffer.lat_minutes = lat_minutes;
+	gps_lat_data.lat_buffer.lat_dminutes = lat_dminutes;
+	gps_lat_data.lat_buffer.lat_dir = lat_dir;
 	taskEXIT_CRITICAL();
 	gps_lat_data.is_valid = true;
 	return W_SUCCESS;
@@ -184,7 +188,7 @@ static w_status_t GPS_LATITUDE_callback(const can_msg_t *msg) {
  * @param msg incoming can message
  * @return status of the operation
  */
-static w_status_t GPS_LONGITUDE_callback(const can_msg_t *msg) {
+static w_status_t sgps_can_longitude_callback(const can_msg_t *msg) {
 	uint8_t lon_degrees = 0;
 	uint8_t lon_minutes = 0;
 	uint16_t lon_dminutes = 0;
@@ -196,10 +200,10 @@ static w_status_t GPS_LONGITUDE_callback(const can_msg_t *msg) {
 		return W_FAILURE;
 	}
 	taskENTER_CRITICAL();
-	gps_lon_data.buffer.lon_degrees = lon_degrees;
-	gps_lon_data.buffer.lon_minutes = lon_minutes;
-	gps_lon_data.buffer.lon_dminutes = lon_dminutes;
-	gps_lon_data.buffer.lon_dir = lon_dir;
+	gps_lon_data.lon_buffer.lon_degrees = lon_degrees;
+	gps_lon_data.lon_buffer.lon_minutes = lon_minutes;
+	gps_lon_data.lon_buffer.lon_dminutes = lon_dminutes;
+	gps_lon_data.lon_buffer.lon_dir = lon_dir;
 	taskEXIT_CRITICAL();
 	gps_lon_data.is_valid = true;
 	return W_SUCCESS;
@@ -210,7 +214,7 @@ static w_status_t GPS_LONGITUDE_callback(const can_msg_t *msg) {
  * @param msg incoming can message
  * @return status of the operation
  */
-static w_status_t GPS_INFO_callback(const can_msg_t *msg) {
+static w_status_t sgps_can_info_callback(const can_msg_t *msg) {
 	uint8_t num_sat = 0;
 	uint8_t quality = 0;
 
@@ -221,8 +225,8 @@ static w_status_t GPS_INFO_callback(const can_msg_t *msg) {
 		return W_FAILURE;
 	}
 	taskENTER_CRITICAL();
-	gps_info_data.buffer.num_sat = num_sat;
-	gps_info_data.buffer.quality = quality;
+	gps_info_data.gps_info_buffer.num_sat = num_sat;
+	gps_info_data.gps_info_buffer.quality = quality;
 	taskEXIT_CRITICAL();
 	gps_info_data.is_valid = true;
 	return W_SUCCESS;
@@ -234,8 +238,8 @@ static w_status_t GPS_INFO_callback(const can_msg_t *msg) {
  * @note board baro scaling is equal to 1
  * @return status of the operation
  */
-static w_status_t MS5611_BARO_callback(const can_msg_t *msg) {
-	can_dem_2d_sensor_id_t sensor_id;
+static w_status_t ms5611_baro_callback(const can_msg_t *msg) {
+	can_dem_2d_sensor_id_t sensor_id = DEM_2D_SENSOR_ENUM_MAX;
 	uint32_t baro_pressure_pa = 0;
 	uint32_t baro_temp_deg = 0;
 	if (W_SUCCESS !=
@@ -243,14 +247,14 @@ static w_status_t MS5611_BARO_callback(const can_msg_t *msg) {
 		return W_FAILURE;
 	}
 	if (DEM_2D_SENSOR_CANARD_MS5611_BARO_TEMP == sensor_id) {
-		if (W_SUCCESS != timer_get_ms(&baro_ms5611_data.timestamp)) {
+		if (W_SUCCESS != timer_get_ms(&ms5611_data.timestamp)) {
 			return W_FAILURE;
 		}
 		taskENTER_CRITICAL();
-		baro_ms5611_data.buffer.baro_pressure_pa = (float32_t)baro_pressure_pa;
-		baro_ms5611_data.buffer.baro_temp_deg = (float32_t)baro_temp_deg;
+		ms5611_data.baro_buffer.baro_pressure_pa = (float32_t)baro_pressure_pa;
+		ms5611_data.baro_buffer.baro_temp_deg = (float32_t)baro_temp_deg;
 		taskEXIT_CRITICAL();
-		baro_ms5611_data.is_valid = true;
+		ms5611_data.is_valid = true;
 	}
 	return W_SUCCESS;
 }
@@ -262,13 +266,14 @@ static w_status_t MS5611_BARO_callback(const can_msg_t *msg) {
  * @return status of the operation
  */
 w_status_t sgps_can_init(void) {
-	if (W_SUCCESS != can_handler_register_callback(MSG_SENSOR_3D_ANALOG16, IIS2MDC_MAG_callback) ||
-	    W_SUCCESS != can_handler_register_callback(MSG_GPS_TIMESTAMP, GPS_UTC_TIME_callback) ||
-	    W_SUCCESS != can_handler_register_callback(MSG_GPS_ALTITUDE, GPS_ALTITUDE_callback) ||
-	    W_SUCCESS != can_handler_register_callback(MSG_GPS_LATITUDE, GPS_LATITUDE_callback) ||
-	    W_SUCCESS != can_handler_register_callback(MSG_GPS_LONGITUDE, GPS_LONGITUDE_callback) ||
-	    W_SUCCESS != can_handler_register_callback(MSG_GPS_INFO, GPS_INFO_callback) ||
-	    W_SUCCESS != can_handler_register_callback(MSG_SENSOR_2D_ANALOG24, MS5611_BARO_callback)) {
+	if (W_SUCCESS != can_handler_register_callback(MSG_SENSOR_3D_ANALOG16, iis2mdc_mag_callback) ||
+	    W_SUCCESS != can_handler_register_callback(MSG_GPS_TIMESTAMP, sgps_can_utc_time_callback) ||
+	    W_SUCCESS != can_handler_register_callback(MSG_GPS_ALTITUDE, sgps_can_altitude_callback) ||
+	    W_SUCCESS != can_handler_register_callback(MSG_GPS_LATITUDE, sgps_can_latitude_callback) ||
+	    W_SUCCESS !=
+	        can_handler_register_callback(MSG_GPS_LONGITUDE, sgps_can_longitude_callback) ||
+	    W_SUCCESS != can_handler_register_callback(MSG_GPS_INFO, sgps_can_info_callback) ||
+	    W_SUCCESS != can_handler_register_callback(MSG_SENSOR_2D_ANALOG24, ms5611_baro_callback)) {
 		return W_FAILURE;
 	}
 	return W_SUCCESS;
@@ -280,18 +285,18 @@ w_status_t sgps_can_init(void) {
  * @param[out] timestamp_ms outputs the timestamp of when we first recived the message over CAN
  * @return status of the operation
  */
-w_status_t sgps_can_get_IIS2MDC(vector3d_t *mag_data, uint32_t *timestamp_ms) {
+w_status_t sgps_can_get_iis2mdc(vector3d_t *mag_data, uint32_t *timestamp_ms) {
 	if ((NULL == mag_data) || (NULL == timestamp_ms)) {
 		return W_FAILURE;
 	}
-	if (!IIS2MDC_MAG_data.is_valid) {
+	if (!iis2mdc_data.is_valid) {
 		return W_NO_DATA;
 	}
 	taskENTER_CRITICAL();
-	mag_data->x = IIS2MDC_MAG_data.buffer.x;
-	mag_data->y = IIS2MDC_MAG_data.buffer.y;
-	mag_data->z = IIS2MDC_MAG_data.buffer.z;
-	*timestamp_ms = IIS2MDC_MAG_data.timestamp;
+	mag_data->x = iis2mdc_data.mag_buffer.x;
+	mag_data->y = iis2mdc_data.mag_buffer.y;
+	mag_data->z = iis2mdc_data.mag_buffer.z;
+	*timestamp_ms = iis2mdc_data.timestamp;
 	taskEXIT_CRITICAL();
 	return W_SUCCESS;
 }
@@ -304,7 +309,7 @@ w_status_t sgps_can_get_IIS2MDC(vector3d_t *mag_data, uint32_t *timestamp_ms) {
  * the board that this function is running off
  * @return status of the operation
  */
-w_status_t sgps_can_get_gps_utc_time(gps_utc_time_t *utc_time_data, uint32_t *timestamp_ms) {
+w_status_t sgps_can_get_utc_time(gps_utc_time_t *utc_time_data, uint32_t *timestamp_ms) {
 	if ((NULL == utc_time_data) || (NULL == timestamp_ms)) {
 		return W_FAILURE;
 	}
@@ -312,10 +317,10 @@ w_status_t sgps_can_get_gps_utc_time(gps_utc_time_t *utc_time_data, uint32_t *ti
 		return W_NO_DATA;
 	}
 	taskENTER_CRITICAL();
-	utc_time_data->utc_hours = gps_utc_time_data.buffer.utc_hours;
-	utc_time_data->utc_minutes = gps_utc_time_data.buffer.utc_minutes;
-	utc_time_data->utc_seconds = gps_utc_time_data.buffer.utc_seconds;
-	utc_time_data->utc_dseconds = gps_utc_time_data.buffer.utc_dseconds;
+	utc_time_data->utc_hours = gps_utc_time_data.utc_time_buffer.utc_hours;
+	utc_time_data->utc_minutes = gps_utc_time_data.utc_time_buffer.utc_minutes;
+	utc_time_data->utc_seconds = gps_utc_time_data.utc_time_buffer.utc_seconds;
+	utc_time_data->utc_dseconds = gps_utc_time_data.utc_time_buffer.utc_dseconds;
 	*timestamp_ms = gps_utc_time_data.timestamp;
 	taskEXIT_CRITICAL();
 	return W_SUCCESS;
@@ -327,18 +332,18 @@ w_status_t sgps_can_get_gps_utc_time(gps_utc_time_t *utc_time_data, uint32_t *ti
  * @param[out] timestamp_ms outputs the timestamp of when we first recived the message over CAN
  * @return status of the operation
  */
-w_status_t sgps_can_get_gps_latitude(gps_latitude_data_t *latitude, uint32_t *timestamp_ms) {
+w_status_t sgps_can_get_latitude(gps_latitude_data_t *latitude, uint32_t *timestamp_ms) {
 	if (!gps_lat_data.is_valid) {
-		return W_FAILURE;
-	}
-	if ((NULL == latitude) || (NULL == timestamp_ms)) {
 		return W_NO_DATA;
 	}
+	if ((NULL == latitude) || (NULL == timestamp_ms)) {
+		return W_FAILURE;
+	}
 	taskENTER_CRITICAL();
-	latitude->lat_degrees = gps_lat_data.buffer.lat_degrees;
-	latitude->lat_minutes = gps_lat_data.buffer.lat_minutes;
-	latitude->lat_dminutes = gps_lat_data.buffer.lat_dminutes;
-	latitude->lat_dir = gps_lat_data.buffer.lat_dir;
+	latitude->lat_degrees = gps_lat_data.lat_buffer.lat_degrees;
+	latitude->lat_minutes = gps_lat_data.lat_buffer.lat_minutes;
+	latitude->lat_dminutes = gps_lat_data.lat_buffer.lat_dminutes;
+	latitude->lat_dir = gps_lat_data.lat_buffer.lat_dir;
 	*timestamp_ms = gps_lat_data.timestamp;
 	taskEXIT_CRITICAL();
 	return W_SUCCESS;
@@ -350,7 +355,7 @@ w_status_t sgps_can_get_gps_latitude(gps_latitude_data_t *latitude, uint32_t *ti
  * @param[out] timestamp_ms outputs the timestamp of when we first recived the message over CAN
  * @return status of the operation
  */
-w_status_t sgps_can_get_gps_longitude(gps_longitude_data_t *longitude, uint32_t *timestamp_ms) {
+w_status_t sgps_can_get_longitude(gps_longitude_data_t *longitude, uint32_t *timestamp_ms) {
 	if (!gps_lon_data.is_valid) {
 		return W_NO_DATA;
 	}
@@ -358,10 +363,10 @@ w_status_t sgps_can_get_gps_longitude(gps_longitude_data_t *longitude, uint32_t 
 		return W_FAILURE;
 	}
 	taskENTER_CRITICAL();
-	longitude->lon_degrees = gps_lon_data.buffer.lon_degrees;
-	longitude->lon_minutes = gps_lon_data.buffer.lon_minutes;
-	longitude->lon_dminutes = gps_lon_data.buffer.lon_dminutes;
-	longitude->lon_dir = gps_lon_data.buffer.lon_dir;
+	longitude->lon_degrees = gps_lon_data.lon_buffer.lon_degrees;
+	longitude->lon_minutes = gps_lon_data.lon_buffer.lon_minutes;
+	longitude->lon_dminutes = gps_lon_data.lon_buffer.lon_dminutes;
+	longitude->lon_dir = gps_lon_data.lon_buffer.lon_dir;
 	*timestamp_ms = gps_lon_data.timestamp;
 	taskEXIT_CRITICAL();
 	return W_SUCCESS;
@@ -375,8 +380,7 @@ w_status_t sgps_can_get_gps_longitude(gps_longitude_data_t *longitude, uint32_t 
  * @note there is lacking documentation on the daltitude data
  * @return status of the operation
  */
-w_status_t sgps_can_get_gps_altitude(uint32_t *altitude, uint8_t *daltitude,
-                                     uint32_t *timestamp_ms) {
+w_status_t sgps_can_get_altitude(uint32_t *altitude, uint8_t *daltitude, uint32_t *timestamp_ms) {
 	if (!gps_altitude_data.is_valid) {
 		return W_NO_DATA;
 	}
@@ -384,8 +388,8 @@ w_status_t sgps_can_get_gps_altitude(uint32_t *altitude, uint8_t *daltitude,
 		return W_FAILURE;
 	}
 	taskENTER_CRITICAL();
-	*altitude = gps_altitude_data.buffer.altitude;
-	*daltitude = gps_altitude_data.buffer.daltitude;
+	*altitude = gps_altitude_data.altitude_buffer.altitude;
+	*daltitude = gps_altitude_data.altitude_buffer.daltitude;
 	*timestamp_ms = gps_altitude_data.timestamp;
 	taskEXIT_CRITICAL();
 	return W_SUCCESS;
@@ -398,7 +402,7 @@ w_status_t sgps_can_get_gps_altitude(uint32_t *altitude, uint8_t *daltitude,
  * @param[out] timestamp_ms outputs the timestamp of when we first recived the message over CAN
  * @return status of the operation
  */
-w_status_t sgps_can_get_gps_info(uint8_t *num_sat, uint8_t *quality, uint32_t *timestamp_ms) {
+w_status_t sgps_can_get_info(uint8_t *num_sat, uint8_t *quality, uint32_t *timestamp_ms) {
 	if (!gps_info_data.is_valid) {
 		return W_NO_DATA;
 	}
@@ -406,8 +410,8 @@ w_status_t sgps_can_get_gps_info(uint8_t *num_sat, uint8_t *quality, uint32_t *t
 		return W_FAILURE;
 	}
 	taskENTER_CRITICAL();
-	*num_sat = gps_info_data.buffer.num_sat;
-	*quality = gps_info_data.buffer.quality;
+	*num_sat = gps_info_data.gps_info_buffer.num_sat;
+	*quality = gps_info_data.gps_info_buffer.quality;
 	*timestamp_ms = gps_info_data.timestamp;
 	taskEXIT_CRITICAL();
 	return W_SUCCESS;
@@ -422,16 +426,16 @@ w_status_t sgps_can_get_gps_info(uint8_t *num_sat, uint8_t *quality, uint32_t *t
  */
 w_status_t sgps_can_get_ms5611(float32_t *baro_pressure_pa, float32_t *baro_temp_deg,
                                uint32_t *timestamp_ms) {
-	if (!baro_ms5611_data.is_valid) {
+	if (!ms5611_data.is_valid) {
 		return W_NO_DATA;
 	}
 	if ((NULL == baro_pressure_pa) || (NULL == baro_temp_deg) || (NULL == timestamp_ms)) {
 		return W_FAILURE;
 	}
 	taskENTER_CRITICAL();
-	*baro_pressure_pa = baro_ms5611_data.buffer.baro_pressure_pa;
-	*baro_temp_deg = baro_ms5611_data.buffer.baro_temp_deg;
-	*timestamp_ms = baro_ms5611_data.timestamp;
+	*baro_pressure_pa = ms5611_data.baro_buffer.baro_pressure_pa;
+	*baro_temp_deg = ms5611_data.baro_buffer.baro_temp_deg;
+	*timestamp_ms = ms5611_data.timestamp;
 	taskEXIT_CRITICAL();
 	return W_SUCCESS;
 }
