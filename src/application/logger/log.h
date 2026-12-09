@@ -3,11 +3,14 @@
 
 #include "rocketlib.h"
 #include <stdint.h>
+#include <string.h>
 // Include headers for structs used in log_data_container_t
 #include "application/health_checks/health_checks.h"
+#include "application/logging_formatter/logging_formatter.h"
 #include "application/sensor_handler/sensor_handler.h"
 #include "common/gnc/gnc_types.h"
 #include "drivers/altimu-10/altimu-10.h"
+#include "log_definitions.h"
 #include "stm32h7xx_hal.h"
 
 /**
@@ -17,6 +20,12 @@
  */
 #define LOG_BUFFER_SIZE 8180
 // #define LOG_BUFFER_SIZE 16384
+/* Size of each message region in error buffers (bytes) */
+#define MAX_ERROR_MSG_LENGTH 32
+/* Max number of arguments to LOG_ERROR, each stored in a 4-byte slot */
+#define MAX_LOG_ERROR_ARGS 5
+/* Size of the argument region in each error message (bytes) */
+#define LOG_ERROR_VARIADIC_ARGUMENTS_LENGTH (MAX_LOG_ERROR_ARGS * sizeof(uint32_t))
 /* Size of each message region in text buffers (bytes) */
 #define MAX_TEXT_MSG_LENGTH 128
 /**
@@ -24,16 +33,15 @@
  * If changing this value, make sure to update it in scripts/logparse.py too!
  */
 #define MAX_DATA_MSG_LENGTH 32
+/* Number of message regions in a single error buffer */
+#define ERROR_MSGS_PER_BUFFER (LOG_BUFFER_SIZE / MAX_ERROR_MSG_LENGTH)
 /* Number of message regions in a single text buffer */
 #define TEXT_MSGS_PER_BUFFER (LOG_BUFFER_SIZE / MAX_TEXT_MSG_LENGTH)
 /* Number of message regions in a single data buffer */
 #define DATA_MSGS_PER_BUFFER (LOG_BUFFER_SIZE / MAX_DATA_MSG_LENGTH)
 
-#if LOG_BUFFER_SIZE % MAX_TEXT_MSG_LENGTH != 0
-#endif
-#if LOG_BUFFER_SIZE % MAX_DATA_MSG_LENGTH != 0
-#endif
-
+/* Number of error log buffers <-- PLACEHOLDER VALUE, NEEDS REVIEWING */
+#define NUM_ERROR_LOG_BUFFERS 1
 /* Number of text log buffers */
 #define NUM_TEXT_LOG_BUFFERS 2
 /* Number of data log buffers */
@@ -214,16 +222,33 @@ typedef union __attribute__((packed)) {
 
 } log_data_container_t;
 
+/**
+ * Per-call-site record of where a LOG_ERROR call site last wrote its message.
+ * Each LOG_ERROR gets a static instance. log_error() uses it to find the site's
+ * previous record and aggregate repeats into that record's counter instead of writing a new one.
+ */
+typedef struct {
+	uint16_t last_logged_version; // version of the buffer at write time
+	uint16_t last_logged_msg_num; // index of the message region (record slot) within that buffer
+	uint8_t last_logged_buffer; // index into the error buffer array that holds the record
+} log_error_site_t;
+
 // MAX_DATA_MSG_LENGTH includes type and timestamp (8 bytes)
 STATIC_ASSERT(sizeof(log_data_container_t) <= MAX_DATA_MSG_LENGTH - 8,
               "log_data_container_t must fit within MAX_DATA_MSG_LENGTH");
 
 /**
  * @brief Create log buffers and mutexes necessary for logger operation.
- * @pre must be run after scheduler start, and after sd_card module is init
+ * @pre must be run after scheduler start, and after logging_formatter module is init
  */
-w_status_t log_init();
+w_status_t log_init(void);
 
+/**
+ * Use LOG_ERROR macro instead.
+ */
+w_status_t log_error(log_error_site_t *log_error_site, uint32_t timeout, log_file_id_t file_ID,
+                     uint16_t line_number, log_error_id_t error_code,
+                     const uint32_t args[MAX_LOG_ERROR_ARGS]);
 /**
  * @brief Log a message in text form to the text log file.
  *
@@ -258,5 +283,54 @@ void log_task(void *argument);
  * @return CAN board status bitfield
  */
 health_status_t logger_get_status(void);
+
+// If a file uses LOG_ERROR without defining LOG_FILE_ID, the compiler error names this identifier.
+#ifndef LOG_FILE_ID
+#define LOG_FILE_ID LOG_FILE_ID_not_defined__add_define_LOG_FILE_ID_at_top_of_this_c_file
+#endif
+
+// LOG_ERROR argument packing helpers (internal, used by LOG_ERROR)
+static inline uint32_t log_error_arg_u32(uint32_t v) {
+	return v;
+}
+
+static inline uint32_t log_error_arg_f32(float f) {
+	uint32_t u;
+	memcpy(&u, &f, sizeof(u));
+	return u;
+}
+
+// Convert one argument to its 4-byte slot value
+#define LOG_ERROR_ARG(x)                                                                           \
+	_Generic((x),                                                                                  \
+	    float: log_error_arg_f32,                                                                  \
+	    double: log_error_arg_f32,                                                                 \
+	    default: log_error_arg_u32)(x)
+
+// Pad the argument list with zeros so there are always MAX_LOG_ERROR_ARGS slots
+#define LOG_ERROR_PACK(zero_parameter_case_slot, a, b, c, d, e, ...)                               \
+	{LOG_ERROR_ARG(a), LOG_ERROR_ARG(b), LOG_ERROR_ARG(c), LOG_ERROR_ARG(d), LOG_ERROR_ARG(e)}
+/**
+ * @brief Log a message in an encoded form to the error log file.
+ * 		  Requires #DEFINE LOG_FILE_ID at the top of the file
+ * 		  Accepts up to MAX_LOG_ERROR_ARGS (5) arguments of up to 4 bytes each
+ * 		  (ints, uints, chars, bools are stored as uint32_t; floats, doubles are stored as a
+ * 		  32-bit float).
+ *
+ * @param timeout Maximum amount of time to block waiting to log, in ms
+ * @param error_id Error id which will be converted to a string
+ * @param ... Optional values to print according to format in the error string
+ * @return Status indicating success or failure
+ */
+#define LOG_ERROR(timeout, error_id, ...)                                                          \
+	({                                                                                             \
+		static log_error_site_t this_site = {0};                                                   \
+		STATIC_ASSERT(sizeof((double[]){0, ##__VA_ARGS__}) <=                                      \
+		                  (1 + MAX_LOG_ERROR_ARGS) * sizeof(double),                               \
+		              "LOG_ERROR takes at most 5 arguments");                                      \
+		const uint32_t log_error_args_[MAX_LOG_ERROR_ARGS] =                                       \
+			LOG_ERROR_PACK(0, ##__VA_ARGS__, 0, 0, 0, 0, 0, 0);                                    \
+		log_error(&this_site, timeout, LOG_FILE_ID, __LINE__, error_id, log_error_args_);          \
+	})
 
 #endif
