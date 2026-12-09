@@ -4,11 +4,11 @@
 #include "common/common.h"
 #include <inttypes.h>
 
-#define CHUNK_SIZE 32768U
+#define CHUNK_SIZE 8192U
 #define TIMEOUT_MS 1000U
 #define FORMATTER_HEADER_SIZE 10U
 #define FORMATTER_CRC_SIZE 2U
-#define BLOCKS_PER_CHUNK 64
+#define BLOCKS_PER_CHUNK 16
 
 typedef struct {
 	bool is_init;

@@ -1,6 +1,6 @@
 /* READ THE README FILE BEFORE EDITING */
 
-TASK_ID(LOG_TASK_INIT,           0x01, "SysInit")
+TASK_ID(LOG_TASK_INIT,           0x01, "init")
 TASK_ID(LOG_TASK_FSM,            0x02, "fsm")
 TASK_ID(LOG_TASK_HEALTH_CHECKS,  0x03, "health")
 TASK_ID(LOG_TASK_CAN_HANDLER_RX, 0x04, "can handler rx")

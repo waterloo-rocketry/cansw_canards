@@ -1,272 +1,309 @@
-# ---- Work in progress of error log decoding script ----
+import sys
+import re
+import argparse
+import struct
+from pathlib import Path
+from collections import namedtuple
 
-# Will delete all the comments later, it is a bit cramped right now
 
 
-import sys # for logging errors :)
-import re # for regex
-import argparse # for command line args
-import struct # for converting binary info to float
-from pathlib import Path # for getting file path
-from collections import namedtuple # for storing error info from def file
 
-# Constants for file paths
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DEF_DIR = REPO_ROOT / "src" / "application" / "logger" / "log_dictionary"
 
 
-# .def file regex formats
 COMMENTS = r'^(?:\s*/\*.*?\*/)*\s*'   # To account for /* ... */ comments before an entry
 ERROR_PATTERN = re.compile(COMMENTS + r'ERROR\(\s*(\w+)\s*,\s*(0[xX][0-9a-fA-F]+|\d+)\s*,\s*(\d+)\s*,\s*"(.*)"\s*\)')
 FILE_PATTERN = re.compile(COMMENTS + r'FILE_ID\(\s*(\w+)\s*,\s*(0[xX][0-9a-fA-F]+|\d+)\s*,\s*"(.*)"\s*\)')
 TASK_PATTERN = re.compile(COMMENTS + r'TASK_ID\(\s*(\w+)\s*,\s*(0[xX][0-9a-fA-F]+|\d+)\s*,\s*"(.*)"\s*\)')
-# First group for decimal points, second for length modifiers, third for type
+
+
+# Matches "%%" or one printf placeholder, plac_type is the conversion letter (None for "%%")
 PLACEHOLDER = re.compile(r'%(?:%|[-+ #0]*\d*(?:\.\d*)?(?:hh|h|ll|l|L)?(?P<plac_type>[diuoxXcfFeEgG]))')
-# Captures a placeholder's flags/width/precision, its C length modifier, and its type, so the
-# modifier can be dropped (Python's % formatting doesn't accept hh, ll, etc.)
+
+
+# Matches a placeholder's length modifier (h, hh, l, ll, L) so it can be stripped, since Python's
+# % rejects hh and ll. Group 1 is everything before the modifier, group 2 is the conversion letter
 LENGTH_MODIFIER = re.compile(r'%%|(%[-+ #0]*\d*(?:\.\d*)?)(?:hh|h|ll|l|L)([diuoxXcfFeEgG])')
-unsigned_plac = "uxXoc"
+
+
+# Conversion letters grouped by how the 4-byte arg is decoded
+unsigned_plac = "uxXo"
 signed_plac = "di"
 float_plac = "fFgGeE"
+char_plac = "c"
 
 
-
-
-# nametuple for error dictionary
+# Named tuple for error dictionary
 Error = namedtuple("Error", ["num_args", "message"])
 
 
-# Error log size
+# Byte size of each log / read
 ERR_LOG_SIZE = 32
+ERR_PAYLOAD_SIZE = 8180
+ERR_READ_SIZE = ERR_PAYLOAD_SIZE // ERR_LOG_SIZE * ERR_LOG_SIZE
 
 
-# Read error def file, create + return dictionary of all error log strings
+
+
 def get_error_dict(args):
-    # Create dictionary that will store error info
-    error_info = {}
+   error_info = {}
 
 
-    # Loop through error def file and store relevant lines
-    with open(args.errors_def, 'r', encoding='utf-8') as file:
-        for line in file:
-            # If line doesn't match error pattern, discard
-            m = ERROR_PATTERN.match(line)
-                # Won't work if error defintion spread out over multiple lines.
-                # TODO: Ask if need to account for this
-            if m is None:
-                continue
-            enum_name, error_id, num_args, message = m.groups()
-            error_info[int(error_id, 0)] = Error(int(num_args), message)
+   with open(args.errors_def, 'r', encoding='utf-8') as file:
+       for line in file:
+           # Entries split across multiple lines are not matched
+           m = ERROR_PATTERN.match(line)
+           if m is None:
+               continue
 
 
-    # TEMP: Check if dict is defined properly
-        #for error_id, error in list(error_info.items())[:5]:
-            #print(error_id, error)
+           # enum_name is not used, only the ID and the entry's text are needed
+           enum_name, error_id, num_args, message = m.groups()
+           error_info[int(error_id, 0)] = Error(int(num_args), message)
 
 
-    return error_info
+   return error_info
 
 
-# Read file def file, create + return dictionary of all error log strings
+
+
 def get_file_dict(args):
-    # Create dictionary that will store error info
-    file_info = {}
-   
-    # Loop through file def file and store relevant lines
-    with open(args.files_def, 'r', encoding='utf-8') as file:
-        for line in file:
-            m = FILE_PATTERN.match(line)
-            if m is None:
-                continue
-            enum_name, file_id, path = m.groups()
-            file_info[int(file_id, 0)] = path
+   file_info = {}
+ 
+   with open(args.files_def, 'r', encoding='utf-8') as file:
+       for line in file:
+           m = FILE_PATTERN.match(line)
+           if m is None:
+               continue
 
 
-    # TEMP: Check if dict is defined properly
-        #for file_id, path in list(file_info.items())[:5]:
-            #print(file_id, path)        
+           # enum_name is not used, only the ID and the filepath are needed
+           enum_name, file_id, path = m.groups()
+           file_info[int(file_id, 0)] = path
 
 
-    return file_info
+   return file_info
 
-# Read task def file, create + return dictionary of all tasks
+
+
+
 def get_task_dict(args):
-    # Create dictionary that will store error info
-    task_info = {}
-   
-    # Loop through file def file and store relevant lines
-    with open(args.tasks_def, 'r', encoding='utf-8') as file:
-        for line in file:
-            m = TASK_PATTERN.match(line)
-            if m is None:
-                continue
-            enum_name, task_id, task_name = m.groups()
-            task_info[int(task_id, 0)] = task_name
+   task_info = {}
+ 
+   with open(args.tasks_def, 'r', encoding='utf-8') as file:
+       for line in file:
+           m = TASK_PATTERN.match(line)
+           if m is None:
+               continue
 
 
-    # TEMP: Check if dict is defined properly
-        #for task_id, path in list(task_info.items())[:5]:
-            #print(task_id, task_name)        
+           # enum_name is not used, only the ID and the task name are needed
+           enum_name, task_id, task_name = m.groups()
+           task_info[int(task_id, 0)] = task_name
 
 
-    return task_info
+   return task_info
 
 
 
 
 def read_err_file(args, error_dict, file_dict, task_dict):
-    lines = []
-    with open(args.logs_err, "rb") as file:
-        # lambda is mini function, repeats reading 32 bytes at a time until end of file
-        for record in iter(lambda: file.read(ERR_LOG_SIZE), b""):
-            # Print to console if partial record encountered
-            # Stop on a partial trailing record so the complete ones already decoded are kept
-            if len(record) < ERR_LOG_SIZE:
-                print(f"INFO: partial record ({len(record)} bytes) encountered, skipping it.")
-                break
-            # Call function that will take binary line and translate to string message
-            line = translate_log(record, error_dict, file_dict, task_dict)
-            if line is not None:
-                lines.append(line)
-    # Return list of translated lines
-    return lines
+   lines = []
+   with open(args.logs_err, "rb") as file:
 
 
+       # Read records from the extracted payload until end of file
+       for data in iter(lambda: file.read(ERR_READ_SIZE), b""):
+           remainder = len(data) % ERR_LOG_SIZE
+           if remainder:
+               print(f"WARN: Incomplete record in {args.logs_err}, skipping "
+                     f"{remainder} trailing byte(s).", file=sys.stderr)
+               data = data[:-remainder]
+
+           for i in range(0, len(data), ERR_LOG_SIZE):
+               record = data[i:i + ERR_LOG_SIZE]
+
+
+               line = translate_log(record, error_dict, file_dict, task_dict)
+               if line is not None:
+                   lines.append(line)
+
+
+   return lines
+
+
+
+
+# Returns None for records to skip, or a placeholder string if the error ID isn't in the def file
 def translate_log(chunk, error_dict, file_dict, task_dict):
-    timestamp = int.from_bytes(chunk[0:4], byteorder="little") # int
-    error_id = int.from_bytes(chunk[4:6], byteorder="little") # key
-
-    # Skip empty (zero-filled) records before looking anything up
-    if (error_id == 0):
-        return None
-
-    error_tuple = error_dict.get(error_id, "unknown") # named tuple
-    if (error_tuple == "unknown"):
-            print(f"Unknown error ID: {error_id}", file=sys.stderr)
-            return "Unknown error id, no message found"
-    num_args = error_tuple.num_args # int
-    message = error_tuple.message # string
-
-    task_id = int.from_bytes(chunk[6:7], byteorder="little") # key
-    task_name = task_dict.get(task_id, "unknown")
-    # If task id not found in dict, log unknown id
-    if (task_name == "unknown" and task_id != 0):
-        print(f"Unknown task ID: {task_id}", file=sys.stderr)
-
-    file_id = int.from_bytes(chunk[7:8], byteorder="little") # key
-    filepath = file_dict.get(file_id, "unknown") # string
-    if (filepath == "unknown" and file_id != 0):
-        print(f"Unknown file ID: {file_id}", file=sys.stderr)
-
-    if (task_id == 0):
-        task_name = "LOG_TASK_ERROR" # TODO: Ask is this the right task name?
-    if (file_id == 0):
-            return None
-    
-    line_num = int.from_bytes(chunk[8:10], byteorder="little") # int
-    counter = int.from_bytes(chunk[10:12], byteorder="little") # int
-    # args = int.from_bytes(chunk[12:32], byteorder="little")
-    binary_args = [chunk[12:16], chunk[16:20], chunk[20:24], chunk[24:28], chunk[28:32]]
-
-    # Insert args into message with arg placeholders
-    msg_with_args = insert_args(message, binary_args)
-
-    # Timestamp: Error message occurred X times, TASK: task, FILE: filepath, LINE: line
-    formatted_msg = f"{timestamp}: {msg_with_args} occurred {counter} times, TASK: {task_name}, FILE: {filepath}, LINE: {line_num}."
-    
-
-    return formatted_msg
+   # Fields are little-endian, in the order of log_error_msg_t in log.c
+   timestamp = int.from_bytes(chunk[0:4], byteorder="little")
+   error_id = int.from_bytes(chunk[4:6], byteorder="little")
 
 
+   # Skip only fully empty (all 32 bytes zero) records before looking anything up
+   # A partially filled buffer is flushed in full, meaning log_reset_buffer() zeroes the unused slots
+   if (chunk == bytes(ERR_LOG_SIZE)):
+       return None
+
+
+   error_tuple = error_dict.get(error_id, "unknown")
+   if (error_tuple == "unknown"):
+           print(f"Unknown error ID: {error_id}", file=sys.stderr)
+           error_tuple = Error(0, None)  # no message, the raw args are printed instead
+   # num_args is not used, the message's placeholders decide how many slots get decoded
+   num_args = error_tuple.num_args
+   message = error_tuple.message
+
+
+   task_id = int.from_bytes(chunk[6:7], byteorder="little")
+   task_name = task_dict.get(task_id, "unknown")
+   if (task_name == "unknown" and task_id != 0):
+       print(f"Unknown task ID: {task_id}", file=sys.stderr)
+
+
+   file_id = int.from_bytes(chunk[7:8], byteorder="little")
+   filepath = file_dict.get(file_id, "unknown")
+   if (filepath == "unknown" and file_id != 0):
+       print(f"Unknown file ID: {file_id}", file=sys.stderr)
+
+
+   # Task ID 0 is reserved for LOG_TASK_ERROR, so keep the record and label it
+   # File ID 0 is reserved for LOG_FILES_ERROR, so keep the record and label it
+   if (task_id == 0):
+       task_name = "LOG_TASK_ERROR"
+   if (file_id == 0):
+           filepath = "LOG_FILES_ERROR"
+  
+   line_num = int.from_bytes(chunk[8:10], byteorder="little")
+   counter = int.from_bytes(chunk[10:12], byteorder="little")
+   binary_args = [chunk[12:16], chunk[16:20], chunk[20:24], chunk[24:28], chunk[28:32]]
+
+
+   if (message is None):
+       msg_with_args = f"Unknown error ID 0x{error_id:04X}, raw args: {format_raw_args(binary_args)}"
+   else:
+       msg_with_args = insert_args(message, binary_args)
+
+
+   # Timestamp: Error message occurred X times, TASK: task, FILE: filepath, LINE: line
+   formatted_msg = f"{timestamp}: {msg_with_args} occurred {counter} times, TASK: {task_name}, FILE: {filepath}, LINE: {line_num}."
+
+
+   return formatted_msg
+
+
+
+
+# Each placeholder uses the next 4-byte slot, so %f/%lf/%g are read as float32 and ll args as 4 bytes
 def insert_args(message, binary_args):
-    # Currently does not accomodate for doubles, etc.
-    decoded_args = []
-    i = 0
-    matches = PLACEHOLDER.finditer(message)
-    for m in matches:
-        arg_type = m.group('plac_type')
-        if (arg_type is None): continue
-        if (arg_type in unsigned_plac):
-            decoded_args.append(int.from_bytes(binary_args[i], byteorder="little"))
-        elif (arg_type in signed_plac):
-            decoded_args.append(int.from_bytes(binary_args[i], byteorder="little", signed=True))
-        elif (arg_type in float_plac): # This can also just be else, I kept it elif for readability
-            # '<f' means little-endian, [0] to pull float out of the tuple
-            decoded_args.append(struct.unpack('<f', binary_args[i])[0])
-        i += 1
-        
-    # Strip C length modifiers (e.g. %hhd -> %d, %lu -> %u) so Python can format the message.
-    # Escaped %% sequences are matched first and left untouched.
-    py_message = LENGTH_MODIFIER.sub(
-        lambda m: m.group(0) if m.group(1) is None else m.group(1) + m.group(2), message)
-    msg_with_args = py_message % tuple(decoded_args)
+   decoded_args = []
+   i = 0
+   matches = PLACEHOLDER.finditer(message)
+  
+   # Match placeholders in order, each one uses the next payload slot
+   for m in matches:
+       arg_type = m.group('plac_type')
+       if (arg_type is None): continue # "%%" is a literal percent and uses no slot
+       if (i >= len(binary_args)): break # more placeholders than slots, formatting below fails
 
-    # TODO: Account for escape sequences like \n, \t IF NEEDED
-    
-    # TEMP for debugging
-    #print(msg_with_args)
 
-    return msg_with_args
+       if (arg_type in unsigned_plac):
+           decoded_args.append(int.from_bytes(binary_args[i], byteorder="little"))
+       elif (arg_type in signed_plac):
+           decoded_args.append(int.from_bytes(binary_args[i], byteorder="little", signed=True))
+       elif (arg_type in float_plac):
+           # '<f' = little-endian float32
+           decoded_args.append(struct.unpack('<f', binary_args[i])[0])
+       elif (arg_type in char_plac):
+           # A char is stored as a uint32 slot, the low byte is the character. Control characters
+           # are shown as their Unicode symbol (e.g. 0x00 -> ␀) so they stay visible in the text
+           byte = binary_args[i][0]
+           decoded_args.append(chr(0x2400 + byte) if byte < 0x20 else "␡" if byte == 0x7F else chr(byte))
+       i += 1
+      
+   # Strip C length modifiers (e.g. %hhd -> %d, %lu -> %u) so Python can format the message
+   # Escaped %% sequences are matched first and left untouched
+   py_message = LENGTH_MODIFIER.sub(
+       lambda m: m.group(0) if m.group(1) is None else m.group(1) + m.group(2), message)
+   try:
+       msg_with_args = py_message % tuple(decoded_args)
+   except (TypeError, ValueError):
+       # Bad def entry (e.g. %s or more than 5 placeholders), error_get_def.py rejects these
+       msg_with_args = f"{message} <could not format, raw args: {format_raw_args(binary_args)}>"
+
+
+   return msg_with_args
+
+
+
+
+# Shows each 4-byte arg slot as hex, for records whose message can't be filled in
+def format_raw_args(binary_args):
+   return "[" + ", ".join(f"0x{int.from_bytes(arg, byteorder='little'):08X}" for arg in binary_args) + "]"
+
+
 
 
 def main():
-    # Create argument parser
-    parser = argparse.ArgumentParser(description='Decode error log file using def files.')
-   
-    # Add arguments for .err file (mandatory) and def files (optional)
-    parser.add_argument(
-        'logs_err',
-        type=Path,
-        help='Path to the binary log file'
-    )
-    parser.add_argument(
-        '--errors_def',
-        type=Path,
-        default=DEF_DIR / "log_errors.def",
-        help='Path to the error def file'
-    )
-    parser.add_argument(
-        '--files_def',
-        type=Path,
-        default=DEF_DIR / "log_files.def",
-        help='Path to the filepath def file'
-    )
-    parser.add_argument(
-        '--tasks_def',
-        type=Path,
-        default=DEF_DIR / "log_tasks.def",
-        help='Path to the task def file'
-    )
-   
-    # Read the command line and return object holding all filepath values
-    args = parser.parse_args()
+   parser = argparse.ArgumentParser(description='Decode error log file using def files.')
+ 
+   parser.add_argument(
+       'logs_err',
+       type=Path,
+       help='Path to the binary log file'
+   )
+   parser.add_argument(
+       '--errors_def',
+       type=Path,
+       default=DEF_DIR / "log_errors.def",
+       help='Path to the error def file'
+   )
+   parser.add_argument(
+       '--files_def',
+       type=Path,
+       default=DEF_DIR / "log_files.def",
+       help='Path to the filepath def file'
+   )
+   parser.add_argument(
+       '--tasks_def',
+       type=Path,
+       default=DEF_DIR / "log_tasks.def",
+       help='Path to the task def file'
+   )
+ 
+   args = parser.parse_args()
 
 
-    # Ensure all files exist
-    for label, path in (("log .err file", args.logs_err),
-                        ("errors def file", args.errors_def),
-                        ("files def file", args.files_def),
-                        ("tasks def file", args.tasks_def)):
-        if not path.is_file():
-            parser.error(f"{label} not found: {path}")
 
 
-    # Make dicts from def files info
-    error_dict = get_error_dict(args)
-    file_dict = get_file_dict(args)
-    task_dict = get_task_dict(args)
-   
+   for label, path in (("log .err file", args.logs_err),
+                       ("errors def file", args.errors_def),
+                       ("files def file", args.files_def),
+                       ("tasks def file", args.tasks_def)):
+       if not path.is_file():
+           parser.error(f"{label} not found: {path}")
 
 
-    # Read the .err file, put into array of error log lines
-    lines = read_err_file(args, error_dict, file_dict, task_dict)
 
-    # Write lines into .txt file
-    with open('decoded_error_logs.txt', 'w', encoding='utf-8') as f:
-        for line in lines:
-            f.write(line + "\n")
+
+   error_dict = get_error_dict(args)
+   file_dict = get_file_dict(args)
+   task_dict = get_task_dict(args)
+ 
+   lines = read_err_file(args, error_dict, file_dict, task_dict)
+
+
+   # Written to the current working directory
+   with open('decoded_error_logs.txt', 'w', encoding='utf-8') as f:
+       for line in lines:
+           f.write(line + "\n")
+
+
 
 
 # Run script
 if __name__ == '__main__':
-    main()
+   main()
+

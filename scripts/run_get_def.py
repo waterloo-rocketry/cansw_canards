@@ -1,4 +1,34 @@
+import difflib
+import re
+import sys
 from pathlib import Path
+
+# Must match MAX_LOG_ERROR_ARGS in log.h
+MAX_LOG_ERROR_ARGS = 15
+
+# Conversion letter of each printf placeholder (flags/width/precision/length modifier skipped)
+PLACEHOLDER = re.compile(r'%[-+ #0]*\d*(?:\.\d*)?(?:hh|h|ll|l|L|z|j|t)?([a-zA-Z])')
+
+def validate_error_message(path, line_number, message):
+    # "%%" is a literal percent and uses no arg slot, so remove it before matching
+    placeholders = PLACEHOLDER.findall(message.replace("%%", ""))
+
+    # Each arg is stored in a 4-byte slot, so only number and char placeholders can be decoded
+    for conv in placeholders:
+        if (conv not in "diuoxXcfFeEgG"):
+            raise ValueError(
+                f"Unsupported placeholder at {path}:{line_number}: '%{conv}' in {message}. "
+                f"LOG_ERROR args are 4-byte numbers, so strings (%s) and pointers (%p) can't "
+                f"be logged; use one of %d %i %u %o %x %X %c %f %e %g."
+            )
+
+    if (len(placeholders) > MAX_LOG_ERROR_ARGS):
+        raise ValueError(
+            f"Too many placeholders at {path}:{line_number}: found {len(placeholders)} in "
+            f"{message}, but LOG_ERROR accepts at most {MAX_LOG_ERROR_ARGS} args."
+        )
+
+    return True
 
 def validate_structure(path, identifer, line_number, line):
 
@@ -82,6 +112,10 @@ def parse_definitions(path, identifer, expected_num_fields):
 
         validate_enum_fields(path, line_number, enum_name, enum_names_dict, enum_value, enum_values_dict)
 
+        # ERROR entries also have a message to check
+        if (identifer == "ERROR"):
+            validate_error_message(path, line_number, line_fields[3])
+
         # Adding enums to their respective dictionaries for duplication checking
         enum_names_dict[enum_name] = line_number
         enum_values_dict[int(enum_value, 16)] = line_number
@@ -148,10 +182,23 @@ def write_definitions(definitions_path, events_list, files_list, tasks_list):
         "#endif"
     ])
 
-    definitions_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    new_text = "\n".join(lines) + "\n"
 
-def main():
-    root = Path(__file__).resolve().parents[1]
+    # Only write when the contents change, since rewriting the header makes everything that
+    # includes log.h recompile on every build. read_text() turns CRLF into "\n" so line endings
+    # alone don't count as a change
+    old_text = definitions_path.read_text(encoding="utf-8") if definitions_path.exists() else ""
+    if (new_text == old_text):
+        return
+
+    diff = difflib.unified_diff(old_text.splitlines(), new_text.splitlines(),
+                                "log_definitions.h (old)", "log_definitions.h (new)", lineterm="")
+
+    # newline="\n" so the file gets the same line endings on Windows, Mac and Linux
+    with open(definitions_path, "w", encoding="utf-8", newline="\n") as f:
+        f.write(new_text)
+
+def main(root):
     logger_path = root / "src" / "application" / "logger"
     dictionary_path = logger_path / "log_dictionary"
     definitions_path = (
@@ -174,4 +221,19 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    # Run by hand: python scripts/run_get_def.py
+    # Print def file problems as one clean line instead of a Python traceback
+    try:
+        main(Path(__file__).resolve().parents[1])
+    except ValueError as e:
+        print(f"error: {e}", file=sys.stderr)
+        sys.exit(1)
+elif "Import" in globals():
+    # Run by PlatformIO before each build (extra_scripts in platformio.ini). PlatformIO runs
+    # extra scripts through SCons, where __name__ isn't "__main__" and Import/Dir/Exit exist
+    Import("env")
+    try:
+        main(Path(Dir("#").abspath))
+    except ValueError as e:
+        print(f"error: {e}", file=sys.stderr)
+        Exit(1)

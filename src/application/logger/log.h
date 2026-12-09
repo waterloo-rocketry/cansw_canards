@@ -18,7 +18,7 @@
  * This is the size of one chunk (32768 bytes) subtracted by the size of the header and footer for
  * the formatter (12 bytes).
  */
-#define LOG_BUFFER_SIZE (32768 - 12)
+#define LOG_BUFFER_SIZE 8180
 // #define LOG_BUFFER_SIZE 16384
 /* Size of each message region in error buffers (bytes) */
 #define MAX_ERROR_MSG_LENGTH 32
@@ -45,7 +45,10 @@
 /* Number of text log buffers */
 #define NUM_TEXT_LOG_BUFFERS 2
 /* Number of data log buffers */
-#define NUM_DATA_LOG_BUFFERS 2
+#define NUM_DATA_LOG_BUFFERS 4
+
+/* Size of filename string */
+#define FILENAME_STRING_SIZE (8 + 1 + 3 + 1)
 
 /**
  * Version number to identify post-flight how to parse data log messages.
@@ -280,6 +283,11 @@ void log_task(void *argument);
  * @return CAN board status bitfield
  */
 health_status_t logger_get_status(void);
+
+// If a file uses LOG_ERROR without defining LOG_FILE_ID, the compiler error names this identifier.
+#ifndef LOG_FILE_ID
+#define LOG_FILE_ID LOG_FILE_ID_not_defined__add_define_LOG_FILE_ID_at_top_of_this_c_file
+#endif
 
 // LOG_ERROR argument packing helpers (internal, used by LOG_ERROR)
 static inline uint32_t log_error_arg_u32(uint32_t v) {

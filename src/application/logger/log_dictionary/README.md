@@ -9,12 +9,12 @@ Defines the events the program can log.
 Each entry has the form:
 
 ```c
-EVENT(enum_name, event_id, num_args, message)
+ERROR(enum_name, event_id, num_args, message)
 ```
 
 - `enum_name`: Identifier used in code. The generated enum name is prefixed with `LOG_ERROR_`.
 - `event_id`: 16-bit hexadecimal ID. The high byte is the source file ID; the low byte is the event code.
-- `num_args`: Number of format arguments in the message.
+- `num_args`: Number of format arguments in the message (max 5).
 - `message`: `printf`-style message string.
 
 ```text
@@ -52,4 +52,10 @@ When adding a task, give it a unique ID and assign its generated enum to the tas
 ## Scripts
 
 - `run_get_def.py` generates `log_definitions.h` from the three definition files.
-- `error_log_decoder.py` decodes a binary error log using the definition files. Pass the log path and this folder's `log_errors.def` with `--events_def`; use `--files_def` or `--tasks_def` to override their defaults.
+```c
+python3 run_get_def.py
+```
+- `error_log_decoder.py` decodes a binary error log using the definition files. Note: Include the file path inside of the file name if required. 
+```c
+python3 error_log_decoder.py [file name]
+```
