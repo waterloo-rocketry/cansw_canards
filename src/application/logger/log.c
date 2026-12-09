@@ -26,9 +26,9 @@ static const uint32_t MAX_TXT_LOGGING_PERIOD_MS = 120000; // 2 min
 
 // Force-flush period for a partially filled error buffer, by flight state
 static const uint32_t MAX_ERROR_LOGGING_PERIOD_MS[] = {
-	[STATE_IDLE] = -1,     [STATE_PAD_FILTER] = -1,     [STATE_PAD_NAV] = 10000,
-	[STATE_BOOST] = 10000, [STATE_ACT_ALLOWED] = 10000, [STATE_RECOVERY] = -1,
-	[STATE_SLEEPY] = -1,   [STATE_ERROR] = -1,
+	[STATE_IDLE] = 0,     [STATE_PAD_FILTER] = 0,     [STATE_PAD_NAV] = 10000,
+	[STATE_BOOST] = 10000, [STATE_ACT_ALLOWED] = 10000, [STATE_RECOVERY] = 0,
+	[STATE_SLEEPY] = 0,   [STATE_ERROR] = 0,
 };
 
 static const uint32_t MAX_ERROR_LOGGING_DUPLICATION_PERIOD_MS = 1000; // 1 sec
@@ -674,6 +674,7 @@ void log_task(void *argument) {
 		// Force-flush a partially filled error buffer if exceeded max time dependant on flight
 		// state
 		if ((timer_get_ms(&cur_timestamps) == W_SUCCESS) &&
+			(0 != MAX_ERROR_LOGGING_PERIOD_MS[fsm_get_state()]) &&
 		    ((cur_timestamps - last_error_buffer_flush) >=
 		     MAX_ERROR_LOGGING_PERIOD_MS[fsm_get_state()]) &&
 		    (xSemaphoreTake(log_error_write_mutex, 0) == pdPASS)) {
