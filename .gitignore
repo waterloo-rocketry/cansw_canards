@@ -12,4 +12,3 @@ build
 .mxproject
 mx.scratch
 scripts/clang-format-*
-compile_commands.json
