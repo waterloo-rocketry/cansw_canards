@@ -1,6 +1,7 @@
 #include "drivers/adc/adc.h"
 #include "FreeRTOS.h"
 #include "application/logger/log.h"
+#include "common/system_common.h"
 #include "semphr.h"
 
 #define ADC_CONV_TIMEOUT_TICKS pdMS_TO_TICKS(1)
@@ -13,9 +14,9 @@
 #define ADC3_NUM_CHANNELS 2
 
 // Active DMA buffers
-static uint16_t adc1_dma_counts[ADC1_NUM_CHANNELS];
-static uint16_t adc2_dma_counts[ADC2_NUM_CHANNELS];
-static uint16_t adc3_dma_counts[ADC3_NUM_CHANNELS];
+static uint16_t adc1_dma_counts[ADC1_NUM_CHANNELS] PERIPHERAL_ACCESSIBLE_MEMORY_BSS;
+static uint16_t adc2_dma_counts[ADC2_NUM_CHANNELS] PERIPHERAL_ACCESSIBLE_MEMORY_BSS;
+static uint16_t adc3_dma_counts[ADC3_NUM_CHANNELS] PERIPHERAL_ACCESSIBLE_MEMORY_BSS;
 
 typedef struct {
 	uint16_t *buffer; // DMA buffer

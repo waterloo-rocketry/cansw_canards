@@ -7,7 +7,6 @@
 #include "application/health_checks/health_checks.h"
 #include "application/sensor_handler/sensor_handler.h"
 #include "common/gnc/gnc_types.h"
-#include "drivers/altimu-10/altimu-10.h"
 #include "stm32h7xx_hal.h"
 
 /**

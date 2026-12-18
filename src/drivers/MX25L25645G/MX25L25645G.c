@@ -3,6 +3,7 @@
 #include "third_party/rocketlib/common/common.h"
 
 #include "application/logger/log.h"
+#include "common/system_common.h"
 #include "drivers/MX25L25645G/MX25L25645G.h"
 #include "drivers/gpio/gpio.h"
 #include "drivers/timer/timer.h"
@@ -38,9 +39,11 @@ static const uint32_t FLASH_PROG_DELAY_MS = 100;
 
 static const uint32_t FLASH_READ_DUMMY_CYCLE = 8;
 
-static uint8_t lfs_flash_read_buffer[FLASH_CACHE_SIZE] = {0};
-static uint8_t lfs_flash_prog_buffer[FLASH_CACHE_SIZE] = {0};
-static uint8_t lfs_flash_lookahead_buffer[FLASH_LOOKAHEAD_SIZE] = {0};
+static uint8_t lfs_flash_read_buffer[FLASH_CACHE_SIZE] PERIPHERAL_ACCESSIBLE_MEMORY_BSS = {0};
+static uint8_t lfs_flash_prog_buffer[FLASH_CACHE_SIZE] PERIPHERAL_ACCESSIBLE_MEMORY_BSS = {0};
+static uint8_t lfs_flash_lookahead_buffer[FLASH_LOOKAHEAD_SIZE] PERIPHERAL_ACCESSIBLE_MEMORY_BSS = {
+	0
+};
 
 /**
  * @brief State of the flash chip
