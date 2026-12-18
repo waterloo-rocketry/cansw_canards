@@ -16,7 +16,6 @@
 #include "drivers/ak45_driver/ak45_driver.h"
 #include "drivers/iis2mdc/IIS2MDC.h"
 #include "drivers/lsm6dsv32x/LSM6DSV32X.h"
-#include "drivers/movella/movella.h"
 #include "drivers/timer/timer.h"
 #include "rocketlib.h"
 
@@ -31,9 +30,6 @@ static const int32_t MOTOR_ENCODER_FRESHNESS_TIMEOUT_MS = 10;
 // static const uint32_t IMU_HANDLER_CAN_TX_PERIOD_MS = 100;
 // static const uint32_t IMU_HANDLER_CAN_TX_RATE =
 // 	(IMU_HANDLER_CAN_TX_PERIOD_MS / ST_IMU_FRESHNESS_TIMEOUT_MS);
-static const matrix3d_t g_mti_correction_matrix = {
-	.array = {{0, 0, 1.0}, {1.0, 0, 0}, {0, 1.0, 0}}
-};
 static const matrix3d_t g_board_imu_correction_matrix = {
 	.array = {{0, 0, -1.0}, {1.0, 0, 0}, {0, -1.0, 0}}
 };
@@ -47,7 +43,6 @@ static const matrix3d_t g_ad_accel_correction_matrix = {
 
 // mag hard iron and soft iron calibration values
 static const vector3d_t hard_iron_bias_board = {.x = 0.0, .y = 0.0, .z = 0.0};
-static const vector3d_t hard_iron_bias_mti = {.x = 0.0, .y = 0.0, .z = 0.0};
 static const matrix3d_t soft_iron_correction_matrix = {
 	.array = {{1.00, 0.00, 0.00}, {0.00, 1.00, 0.00}, {0.00, 0.00, 1.00}}
 };
@@ -89,10 +84,6 @@ typedef struct {
 	sensor_health_state_t board_baro_stats;
 	sensor_health_state_t ad_accel_stats;
 	sensor_health_state_t ad_gyro_stats;
-	sensor_health_state_t mti_accel_stats;
-	sensor_health_state_t mti_gyro_stats;
-	sensor_health_state_t mti_mag_stats;
-	sensor_health_state_t mti_baro_stats;
 	sensor_health_state_t motor_encoder_stats;
 
 	ak45_fault_code_t motor_fault_code;
@@ -112,12 +103,6 @@ typedef struct {
 	// TODO: add board barometer thermometer reading (board_baro_temp) once wired
 	// LSM303AGR (board mag)
 	vector3d_t board_mag;
-	// MTi-630 (Movella)
-	vector3d_t mti_accel; // m/s^2
-	vector3d_t mti_gyro; // rad/s
-	vector3d_t mti_mag; // gauss
-	float32_t mti_baro_pressure; // Pa
-	quaternion_f32_t mti_quaternion;
 
 	// ADXL380 (AD breakout accel)
 	vector3d_t ad_accel; // m/s^2
@@ -145,7 +130,7 @@ static w_status_t sensor_handler_get_latest(sensor_can_telem_data_t *out) {
 // ---------------------------------------------------------------------------
 // Values are scaled/encoded via can_encode_scaled_* with the relevant SCALE_* factor.
 // Encoded signed values are then biased into unsigned CAN payload fields using telemetry offsets.
-// (Board + AD are scaled too; MTI uses SCALE_MTI_* as well.)
+// (Board + AD are scaled too)
 // ---------------------------------------------------------------------------
 
 // LSM6DSV32X (board IMU): accelerometer + gyroscope
@@ -277,8 +262,8 @@ static w_status_t board_baro_can_telemetry(void) {
 	return can_handler_transmit(&msg);
 }
 
-// MTi-630 (Movella) + IIS2MDC (board mag): both run at the same rate, sent together.
-static w_status_t mti_board_mag_can_telemetry(void) {
+// IIS2MDC (board mag)
+static w_status_t board_mag_can_telemetry(void) {
 	sensor_can_telem_data_t data = {0};
 	if (W_SUCCESS != sensor_handler_get_latest(&data)) {
 		return W_FAILURE;
@@ -315,83 +300,6 @@ static w_status_t mti_board_mag_can_telemetry(void) {
 		status |= can_handler_transmit(&board_mag_msg);
 	} else {
 		log_text(0, LOG_LVL_WARN, "Sensor Handler", "Failed to encode board mag.");
-		status |= W_FAILURE;
-	}
-
-	// MTi-630 accel / gyro / mag: scale to int16, then bias into the unsigned field
-	int16_t accel_x = 0;
-	int16_t accel_y = 0;
-	int16_t accel_z = 0;
-	w_status_t mti_accel_enc = W_SUCCESS;
-	mti_accel_enc |=
-		can_encode_scaled_float(SCALE_MTI_ACCEL, (float32_t)data.mti_accel.x, &accel_x);
-	mti_accel_enc |=
-		can_encode_scaled_float(SCALE_MTI_ACCEL, (float32_t)data.mti_accel.y, &accel_y);
-	mti_accel_enc |=
-		can_encode_scaled_float(SCALE_MTI_ACCEL, (float32_t)data.mti_accel.z, &accel_z);
-	if (W_SUCCESS == mti_accel_enc) {
-		can_msg_t mti_accel_msg = {0};
-		build_3d_analog_sensor_16bit_msg(
-			PRIO_LOW, (uint16_t)ts_ms, DEM_3D_SENSOR_CANARD_MTI630_ACCEL,
-			(uint16_t)(accel_x + TELEMETRY_INT16_OFFSET),
-			(uint16_t)(accel_y + TELEMETRY_INT16_OFFSET),
-			(uint16_t)(accel_z + TELEMETRY_INT16_OFFSET), &mti_accel_msg);
-		status |= can_handler_transmit(&mti_accel_msg);
-	} else {
-		log_text(0, LOG_LVL_WARN, "Sensor Handler", "Failed to encode MTI accel.");
-		status |= W_FAILURE;
-	}
-
-	int16_t gyro_x = 0;
-	int16_t gyro_y = 0;
-	int16_t gyro_z = 0;
-	w_status_t mti_gyro_enc = W_SUCCESS;
-	mti_gyro_enc |= can_encode_scaled_float(SCALE_MTI_GYRO, (float32_t)data.mti_gyro.x, &gyro_x);
-	mti_gyro_enc |= can_encode_scaled_float(SCALE_MTI_GYRO, (float32_t)data.mti_gyro.y, &gyro_y);
-	mti_gyro_enc |= can_encode_scaled_float(SCALE_MTI_GYRO, (float32_t)data.mti_gyro.z, &gyro_z);
-	if (W_SUCCESS == mti_gyro_enc) {
-		can_msg_t mti_gyro_msg = {0};
-		build_3d_analog_sensor_16bit_msg(
-			PRIO_LOW, (uint16_t)ts_ms, DEM_3D_SENSOR_CANARD_MTI630_GYRO,
-			(uint16_t)(gyro_x + TELEMETRY_INT16_OFFSET),
-			(uint16_t)(gyro_y + TELEMETRY_INT16_OFFSET),
-			(uint16_t)(gyro_z + TELEMETRY_INT16_OFFSET), &mti_gyro_msg);
-		status |= can_handler_transmit(&mti_gyro_msg);
-	} else {
-		log_text(0, LOG_LVL_WARN, "Sensor Handler", "Failed to encode MTI gyro.");
-		status |= W_FAILURE;
-	}
-
-	int16_t mag_x = 0;
-	int16_t mag_y = 0;
-	int16_t mag_z = 0;
-	w_status_t mti_mag_enc = W_SUCCESS;
-	mti_mag_enc |= can_encode_scaled_float(SCALE_MTI_MAG, (float32_t)data.mti_mag.x, &mag_x);
-	mti_mag_enc |= can_encode_scaled_float(SCALE_MTI_MAG, (float32_t)data.mti_mag.y, &mag_y);
-	mti_mag_enc |= can_encode_scaled_float(SCALE_MTI_MAG, (float32_t)data.mti_mag.z, &mag_z);
-	if (W_SUCCESS == mti_mag_enc) {
-		can_msg_t mti_mag_msg = {0};
-		build_3d_analog_sensor_16bit_msg(PRIO_LOW, (uint16_t)ts_ms, DEM_3D_SENSOR_CANARD_MTI630_MAG,
-		                                 (uint16_t)(mag_x + TELEMETRY_INT16_OFFSET),
-		                                 (uint16_t)(mag_y + TELEMETRY_INT16_OFFSET),
-		                                 (uint16_t)(mag_z + TELEMETRY_INT16_OFFSET), &mti_mag_msg);
-		status |= can_handler_transmit(&mti_mag_msg);
-	} else {
-		log_text(0, LOG_LVL_WARN, "Sensor Handler", "Failed to encode MTI mag.");
-		status |= W_FAILURE;
-	}
-
-	// MTi-630 barometric pressure (scaled, uint32)
-	uint32_t baro_scaled = 0;
-	w_status_t mti_baro_enc =
-		can_encode_scaled_float(SCALE_MTI_PRESSURE, data.mti_baro_pressure, &baro_scaled);
-	if (W_SUCCESS == mti_baro_enc) {
-		can_msg_t mti_baro_msg = {0};
-		build_analog_sensor_32bit_msg(PRIO_LOW, (uint16_t)ts_ms, SENSOR_CANARD_MTI630_BARO_0,
-		                              baro_scaled, &mti_baro_msg);
-		status |= can_handler_transmit(&mti_baro_msg);
-	} else {
-		log_text(0, LOG_LVL_WARN, "Sensor Handler", "Failed to encode MTI baro.");
 		status |= W_FAILURE;
 	}
 
@@ -440,24 +348,11 @@ static w_status_t sensor_high_rate_sd_log(void) {
 		log_data_result |= W_FAILURE;
 	}
 
-	// MTI Accel + Gyro
-	container.movella_pt1.accelerometer.x = (float32_t)data.mti_accel.x;
-	container.movella_pt1.accelerometer.y = (float32_t)data.mti_accel.y;
-	container.movella_pt1.accelerometer.z = (float32_t)data.mti_accel.z;
-	container.movella_pt1.gyroscope.x = (float32_t)data.mti_gyro.x;
-	container.movella_pt1.gyroscope.y = (float32_t)data.mti_gyro.y;
-	container.movella_pt1.gyroscope.z = (float32_t)data.mti_gyro.z;
-
-	if (log_data(SENSOR_LOG_TIMEOUT_MS, LOG_TYPE_MOVELLA_PT1, &container) != W_SUCCESS) {
-		sensor_handler_state.log_data_fail_count++;
-		log_data_result |= W_FAILURE;
-	}
-
 	return log_data_result;
 }
 
 // Low rate data logging
-// Board/MTI Baro/Mag
+// Board Baro/Mag
 static w_status_t sensor_low_rate_sd_log(void) {
 	sensor_can_telem_data_t data;
 	if (W_SUCCESS != sensor_handler_get_latest(&data)) {
@@ -480,38 +375,7 @@ static w_status_t sensor_low_rate_sd_log(void) {
 		log_data_result |= W_FAILURE;
 	}
 
-	container.movella_pt2.magnetometer.x = (float32_t)data.mti_mag.x;
-	container.movella_pt2.magnetometer.y = (float32_t)data.mti_mag.y;
-	container.movella_pt2.magnetometer.z = (float32_t)data.mti_mag.z;
-	container.movella_pt2.barometer = (float32_t)data.mti_baro_pressure;
-
-	if (log_data(SENSOR_LOG_TIMEOUT_MS, LOG_TYPE_MOVELLA_PT2, &container) != W_SUCCESS) {
-		sensor_handler_state.log_data_fail_count++;
-		log_data_result |= W_FAILURE;
-	}
-
 	return log_data_result;
-}
-
-static w_status_t movella_state_sd_log(void) {
-	sensor_can_telem_data_t data;
-	if (W_SUCCESS != sensor_handler_get_latest(&data)) {
-		return W_FAILURE;
-	}
-
-	log_data_container_t container = {0};
-	container.movella_pt3.orient_w = (float32_t)data.mti_quaternion.w;
-	container.movella_pt3.orient_x = (float32_t)data.mti_quaternion.x;
-	container.movella_pt3.orient_y = (float32_t)data.mti_quaternion.y;
-	container.movella_pt3.orient_z = (float32_t)data.mti_quaternion.z;
-
-	w_status_t status = W_SUCCESS;
-	if (log_data(SENSOR_LOG_TIMEOUT_MS, LOG_TYPE_MOVELLA_PT3, &container) != W_SUCCESS) {
-		sensor_handler_state.log_data_fail_count++;
-		status |= W_FAILURE;
-	}
-
-	return status;
 }
 
 /**
@@ -717,103 +581,6 @@ static w_status_t read_ad_meas(sensor_handler_ctx_t *ctx, navigator_ad_meas_t *a
 }
 
 /**
- * @brief Read data from the Movella MTi-630 sensor
- * @param ctx pointer to the ctx storing the previously updated times for the sensors
- * @param imu_data Pointer to store the IMU data
- * @param quaternion_output pointer to store quaternion output for logging
- * @param curr_timestamp_ms the current time stamp for freshness calculations TODO
- * @return Status of the read operation
- */
-static w_status_t read_movella_imu(sensor_handler_ctx_t *ctx, navigator_mti_meas_t *imu_data,
-                                   quaternion_f32_t *quaternion_output,
-                                   const uint32_t curr_timestamp_ms) {
-	(void)curr_timestamp_ms;
-	// Read all data from Movella in one call
-	movella_data_t movella_data = {0}; // Initialize to zero
-
-	w_status_t status = movella_get_data(&movella_data, 1);
-
-	if (W_SUCCESS == status) {
-		// Copy data from Movella
-		memcpy(quaternion_output, &movella_data.quaternion, sizeof(*quaternion_output));
-		// Apply orientation correction
-
-		imu_data->mti_baro.meas = movella_data.pres;
-
-		// check freshness
-		if ((movella_data.acc_timestamp_ms) > (ctx->last_mti_acc_timestamp_ms)) {
-			imu_data->mti_accel.meas =
-				math_vector3d_rotate(&g_mti_correction_matrix, &movella_data.acc);
-			imu_data->mti_accel.is_new = true;
-			sensor_handler_state.mti_accel_stats.success_count++;
-
-		} else {
-			imu_data->mti_accel.is_new = false;
-			sensor_handler_state.mti_accel_stats.failure_count++;
-		}
-
-		if ((movella_data.gyr_timestamp_ms) > (ctx->last_mti_gyr_timestamp_ms)) {
-			imu_data->mti_gyro.is_new = true;
-			imu_data->mti_gyro.meas =
-				math_vector3d_rotate(&g_mti_correction_matrix, &movella_data.gyr);
-
-			sensor_handler_state.mti_gyro_stats.success_count++;
-
-		} else {
-			imu_data->mti_gyro.is_new = false;
-			sensor_handler_state.mti_gyro_stats.failure_count++;
-		}
-
-		if ((movella_data.mag_timestamp_ms) > (ctx->last_mti_mag_timestamp_ms)) {
-			imu_data->mti_mag.is_new = true;
-			imu_data->mti_mag.meas =
-				math_vector3d_rotate(&g_mti_correction_matrix, &movella_data.mag);
-
-			imu_data->mti_mag.meas =
-				math_vector3d_subt(&(imu_data->mti_mag.meas), &hard_iron_bias_mti);
-			sensor_handler_state.mti_mag_stats.success_count++;
-
-		} else {
-			imu_data->mti_mag.is_new = false;
-			sensor_handler_state.mti_mag_stats.failure_count++;
-		}
-
-		if ((movella_data.pres_timestamp_ms) > (ctx->last_mti_pres_timestamp_ms)) {
-			imu_data->mti_baro.is_new = true;
-			sensor_handler_state.mti_baro_stats.success_count++;
-
-		} else {
-			imu_data->mti_baro.is_new = false;
-			sensor_handler_state.mti_baro_stats.failure_count++;
-		}
-
-		// update timestamps
-		ctx->last_mti_acc_timestamp_ms = movella_data.acc_timestamp_ms;
-		ctx->last_mti_gyr_timestamp_ms = movella_data.gyr_timestamp_ms;
-		ctx->last_mti_mag_timestamp_ms = movella_data.mag_timestamp_ms;
-		ctx->last_mti_pres_timestamp_ms = movella_data.pres_timestamp_ms;
-	} else {
-		// Set is_new flag to indicate IMU failure
-		imu_data->mti_accel.is_new = false;
-		imu_data->mti_gyro.is_new = false;
-		imu_data->mti_mag.is_new = false;
-		imu_data->mti_baro.is_new = false;
-
-		sensor_handler_state.mti_accel_stats.failure_count++;
-		sensor_handler_state.mti_gyro_stats.failure_count++;
-		sensor_handler_state.mti_mag_stats.failure_count++;
-		sensor_handler_state.mti_baro_stats.failure_count++;
-	}
-
-	// if at least one sensor updated then it's successful
-	if ((imu_data->mti_accel.is_new) || (imu_data->mti_gyro.is_new) || (imu_data->mti_mag.is_new) ||
-	    (imu_data->mti_baro.is_new)) {
-		return W_SUCCESS;
-	}
-	return W_FAILURE;
-}
-
-/**
  * @brief Read data from the motor
  * @param ctx pointer to the ctx storing the previously updated times for the sensors
  * @param encoder_data Pointer to store the converted data
@@ -902,12 +669,12 @@ w_status_t sensor_handler_init(void) {
 		{"Board Baro", board_baro_can_telemetry, STATE_ACT_ALLOWED, 100},
 		{"Board Baro", board_baro_can_telemetry, STATE_BOOST, 100},
 
-		// MTi-630 (Movella)
-		{"MTI and board mag", mti_board_mag_can_telemetry, STATE_IDLE, 1000 / 1},
-		{"MTI and board mag", mti_board_mag_can_telemetry, STATE_PAD_FILTER, 1000 / 2},
-		{"MTI and board mag", mti_board_mag_can_telemetry, STATE_PAD_NAV, 1000 / 2},
-		{"MTI and board mag", mti_board_mag_can_telemetry, STATE_BOOST, 1000 / 2},
-		{"MTI and board mag", mti_board_mag_can_telemetry, STATE_ACT_ALLOWED, 1000 / 2},
+		// IIS2MDC Board Mag
+		{"Board Mag", board_mag_can_telemetry, STATE_IDLE, 1000 / 1},
+		{"Board Mag", board_mag_can_telemetry, STATE_PAD_FILTER, 1000 / 2},
+		{"Board Mag", board_mag_can_telemetry, STATE_PAD_NAV, 1000 / 2},
+		{"Board Mag", board_mag_can_telemetry, STATE_BOOST, 1000 / 2},
+		{"Board Mag", board_mag_can_telemetry, STATE_ACT_ALLOWED, 1000 / 2},
 
 		// --- SD log group(High Rate) ---
 		{"Sensor High Rate", sensor_high_rate_sd_log, STATE_IDLE, 1000 / 1},
@@ -927,15 +694,6 @@ w_status_t sensor_handler_init(void) {
 		{"Sensor Low Rate", sensor_low_rate_sd_log, STATE_PAD_NAV, 1000 / 50},
 		{"Sensor Low Rate", sensor_low_rate_sd_log, STATE_BOOST, 1000 / 50},
 		{"Sensor Low Rate", sensor_low_rate_sd_log, STATE_ACT_ALLOWED, 1000 / 50},
-
-		// --- SD log group (Movella State) ---
-		{"Movella State", movella_state_sd_log, STATE_IDLE, 1000 / 1},
-		{"Movella State", movella_state_sd_log, STATE_SLEEPY, 1000 / 1},
-		{"Movella State", movella_state_sd_log, STATE_RECOVERY, 1000 / 20},
-		{"Movella State", movella_state_sd_log, STATE_PAD_FILTER, 1000 / 20},
-		{"Movella State", movella_state_sd_log, STATE_PAD_NAV, 1000 / 20},
-		{"Movella State", movella_state_sd_log, STATE_BOOST, 1000 / 20},
-		{"Movella State", movella_state_sd_log, STATE_ACT_ALLOWED, 1000 / 20},
 	};
 
 	static const size_t telemetry_source_count =
@@ -969,7 +727,8 @@ w_status_t sensor_handler_get_fresh_meas(sensor_handler_ctx_t *ctx,
 	imu_output->board_meas.board_imu.is_new = false;
 	imu_output->motor_encoder_meas.is_new = false;
 
-	// movella
+	// shall make all mti data be invalid since removed from system
+	// TODO: remove MTI from system once refactoring for TestFlight
 	imu_output->mti_meas.mti_accel.is_new = false;
 	imu_output->mti_meas.mti_gyro.is_new = false;
 	imu_output->mti_meas.mti_mag.is_new = false;
@@ -980,7 +739,6 @@ w_status_t sensor_handler_get_fresh_meas(sensor_handler_ctx_t *ctx,
 	w_status_t status = W_SUCCESS;
 
 	// raw data
-	quaternion_f32_t mti_quaternion = {0};
 	raw_board_meas_t raw_board_meas = {0};
 
 	// Get current timestamp
@@ -995,14 +753,11 @@ w_status_t sensor_handler_get_fresh_meas(sensor_handler_ctx_t *ctx,
 	// Read from all IMUs and sensors
 	w_status_t board_status =
 		read_board_meas(ctx, &(imu_output->board_meas), &raw_board_meas, current_time_ms);
-	w_status_t movella_status =
-		read_movella_imu(ctx, &(imu_output->mti_meas), &mti_quaternion, current_time_ms);
 	w_status_t ad_status = read_ad_meas(ctx, &(imu_output->ad_meas), current_time_ms);
 	w_status_t motor_status =
 		read_motor_meas(ctx, &(imu_output->motor_encoder_meas), current_time_ms);
 
-	if ((movella_status != W_SUCCESS) && (board_status != W_SUCCESS) && (ad_status != W_SUCCESS) &&
-	    (motor_status != W_SUCCESS)) {
+	if ((board_status != W_SUCCESS) && (ad_status != W_SUCCESS) && (motor_status != W_SUCCESS)) {
 		status = W_FAILURE;
 	} else {
 		status = W_SUCCESS;
@@ -1022,12 +777,6 @@ w_status_t sensor_handler_get_fresh_meas(sensor_handler_ctx_t *ctx,
 		.board_baro_temp_centideg = raw_board_meas.raw_board_baro.temperature_centideg,
 		// TODO: populate board barometer thermometer reading once wired
 		.board_mag = imu_output->board_meas.board_mag.meas,
-
-		.mti_accel = imu_output->mti_meas.mti_accel.meas,
-		.mti_gyro = imu_output->mti_meas.mti_gyro.meas,
-		.mti_mag = imu_output->mti_meas.mti_mag.meas,
-		.mti_baro_pressure = (float32_t)imu_output->mti_meas.mti_baro.meas,
-		.mti_quaternion = mti_quaternion,
 
 		.ad_accel = imu_output->ad_meas.ad_accel.meas,
 		.ad_gyro = (float32_t)imu_output->ad_meas.ad_gyro.meas,
@@ -1068,16 +817,6 @@ health_status_t sensor_handler_get_status(void) {
 	         "AD Gyro fail: %lu",
 	         sensor_handler_state.ad_accel_stats.failure_count,
 	         sensor_handler_state.ad_gyro_stats.failure_count);
-
-	log_text(0, LOG_LVL_INFO, "SensorHandler",
-	         "MTI Accel fail: %lu, "
-	         "MTI Gyro fail: %lu, "
-	         "MTI Mag fail: %lu, "
-	         "MTI Baro fail: %lu",
-	         sensor_handler_state.mti_accel_stats.failure_count,
-	         sensor_handler_state.mti_gyro_stats.failure_count,
-	         sensor_handler_state.mti_mag_stats.failure_count,
-	         sensor_handler_state.mti_baro_stats.failure_count);
 
 	log_text(0, LOG_LVL_INFO, "SensorHandler", "Motor fail: %lu",
 	         sensor_handler_state.motor_encoder_stats.failure_count);
